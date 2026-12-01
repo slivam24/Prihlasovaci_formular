@@ -2,6 +2,9 @@
 docs/data/players.json
 docs/data/events.json
 docs/data/club-events.json
+# Veřejná data z Apps Scriptu (scripts/static-data.js) – jen v nasazeném webu, ne v gitu
+docs/data/meta.json
+docs/data/lists/
 __pycache__/
 node_modules/
 .clasp.json

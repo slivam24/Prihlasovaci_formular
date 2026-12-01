@@ -2,16 +2,39 @@
 /* Lokální vývojový server: web z docs/ + backend Code.gs nad simulovanou tabulkou v paměti.
  *   node tests/dev-server.js [port]      → http://localhost:8000
  * Administrace se přihlašuje bez Googlu (jen zadáním e-mailu), hlavní správce je owner@example.cz.
- * Pro našeptávač je potřeba docs/data/players.json (viz README). */
+ * Pro našeptávač je potřeba docs/data/players.json (viz README).
+ * Statická veřejná data (data/events.json, data/lists/…) se skládají z ?action=snapshot jako na GitHub Pages;
+ * STATIC=0 je vypne (stránky se pak ptají Apps Scriptu), STATIC_DELAY=90 je obnovuje nejdřív po 90 s
+ * (jako zpoždění sestavení webu). Spuštění workflow přes GitHub API se jen vypíše do konzole. */
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createGas, CLIENT_ID } = require('./gas-mock.js');
+const { snapshotFiles } = require('../scripts/static-data.js');
 
 const port = Number(process.argv[2]) || 8000;
 const root = path.join(__dirname, '..', 'docs');
 // SEED=1 založí i klubovou sekci (termínový kalendář 2026/2027)
-const gas = createGas({ owner: 'owner@example.cz', seed: !!process.env.SEED, props: { SITE_URL: `http://localhost:${port}/` } });
+const gas = createGas({
+  owner: 'owner@example.cz', seed: !!process.env.SEED,
+  props: { SITE_URL: `http://localhost:${port}/`, GITHUB_TOKEN: 'dev-token' },
+  fetch: (url) => {
+    if (/api\.github\.com\/.*\/dispatches$/.test(url)) {
+      console.log('GitHub: spuštění sestavení webu (simulace)');
+      return { code: 204, body: '' };
+    }
+    return { code: 404, body: '' }; // hodinová kontrola data/meta.json – na vývojovém serveru se nevolá
+  },
+});
+const staticDelay = Number(process.env.STATIC_DELAY || 0) * 1000;
+let staticCache = null;
+function staticFiles() {
+  if (process.env.STATIC === '0') return {};
+  if (!staticCache || Date.now() - staticCache.at >= staticDelay) {
+    staticCache = { at: Date.now(), files: snapshotFiles(gas.get({ action: 'snapshot' })) };
+  }
+  return staticCache.files;
+}
 
 if (process.env.SEED !== '0') {
   // ukázková akce, rovnou otevřená a s termínem za dva měsíce
@@ -43,6 +66,14 @@ http.createServer((req, res) => {
       res.writeHead(200, cors);
       res.end(JSON.stringify(gas.post(body)));
     });
+    return;
+  }
+
+  const dataFile = url.pathname.match(/^\/data\/(.+\.json)$/);
+  if (dataFile && dataFile[1] !== 'players.json') {
+    const hit = staticFiles()[dataFile[1]];
+    res.writeHead(hit ? 200 : 404, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(hit ? JSON.stringify(hit) : 'Nenalezeno');
     return;
   }
 

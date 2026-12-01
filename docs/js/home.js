@@ -345,36 +345,26 @@
   async function init() {
     state.view = store.get(CLUB ? 'clubView' : 'homeView') === 'calendar' ? 'calendar' : 'list';
     prefetchPlayers();
+    window.Api.loadConfig().then((cfg) => {
+      if (cfg.siteName && !CLUB) { $('#site-name').textContent = cfg.siteName; document.title = cfg.siteName; }
+    }).catch(() => {});
+    // Seznam akcí ze statických dat webu (obnovují se pár minut po každé změně) – bez čekání na Apps Script.
+    const st = await window.Api.staticEvents(CLUB);
+    if (st) {
+      setEvents(st.events);
+      return;
+    }
+    // statická data chybí – poslední známý seznam z prohlížeče a aktuální z Apps Scriptu (ten startuje i 5–7 s)
     const cacheKey = CLUB ? 'club-events' : 'events';
     const cached = window.Api.cacheRead(cacheKey, 7 * DAY);
     if (cached) setEvents(cached);
-    let fresh = false;
-    let shown = !!cached;
-    // Kdo přijde poprvé, nemá nic v mezipaměti a Apps Script odpovídá i 5–7 s. Seznam akcí uložený
-    // při nasazení webu (workflow Web) se ukáže hned; aktuální stav z Apps Scriptu ho pak nahradí.
-    if (!cached) {
-      fetch(`data/${cacheKey}.json`, { cache: 'no-cache' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (fresh || !d || !Array.isArray(d.events) || !d.events.length) return;
-          shown = true;
-          // i formulář pak hned ukáže akci a jen si ověří, jestli se nezměnila
-          d.events.forEach((ev) => { if (!window.Api.cacheRead('event:' + ev.slug)) window.Api.cacheWrite('event:' + ev.slug, ev); });
-          setEvents(d.events);
-        })
-        .catch(() => {});
-    }
     try {
-      const cfg = await window.Api.loadConfig();
-      if (cfg.siteName && !CLUB) { $('#site-name').textContent = cfg.siteName; document.title = cfg.siteName; }
       const data = await window.Api.get('events', CLUB ? { kind: 'club' } : undefined);
       const events = data.events || [];
-      fresh = true;
       window.Api.cacheWrite(cacheKey, events);
-      events.forEach((ev) => window.Api.cacheWrite('event:' + ev.slug, ev));
       setEvents(events);
     } catch (e) {
-      if (!shown) {
+      if (!cached) {
         $('#loader').hidden = true;
         $('#status').textContent = e.message;
         $('#status').hidden = false;

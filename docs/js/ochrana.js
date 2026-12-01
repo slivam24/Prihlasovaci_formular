@@ -24,6 +24,8 @@
   async function init() {
     const slug = new URLSearchParams(location.search).get('akce');
     if (!slug) return;
+    const known = await window.Api.staticEvent(slug);
+    if (known) { fill(known); return; }
     fill(window.Api.cacheRead('event:' + slug, 30 * 864e5));
     try {
       const data = await window.Api.get('event', { slug });

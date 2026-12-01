@@ -25,11 +25,15 @@
     try {
       data = await res.json();
     } catch (e) {
-      throw new Error('Server vrátil neplatnou odpověď.');
+      const err = new Error('Server vrátil neplatnou odpověď.');
+      err.retryable = true; // výpadek nebo přetížení Googlu (stránka s chybou místo JSONu)
+      throw err;
     }
     if (!data.ok) {
       const err = new Error(data.error || 'Neznámá chyba serveru.');
       err.code = data.code;
+      err.data = data; // např. aktuální údaje o akci, když server přihlášku odmítl
+      if (data.code === 'busy') err.retryable = true;
       throw err;
     }
     return data;
@@ -58,9 +62,67 @@
         body: JSON.stringify(Object.assign({ action }, body || {})),
       });
     } catch (e) {
-      throw new Error('Nepodařilo se spojit se serverem. Zkontrolujte připojení k internetu.');
+      const err = new Error('Nepodařilo se spojit se serverem. Zkontrolujte připojení k internetu.');
+      err.retryable = true;
+      throw err;
     }
     return handle(res);
+  }
+
+  /**
+   * POST, který se při výpadku spojení nebo přetížení serveru sám zopakuje (2× po 2 a 5 s).
+   * Server podle body.submissionId pozná opakované odeslání a nic nezdvojí.
+   */
+  async function postRetry(action, body, onRetry) {
+    const waits = [2000, 5000];
+    for (let i = 0; ; i++) {
+      try {
+        return await post(action, body);
+      } catch (err) {
+        if (!err.retryable || i >= waits.length) throw err;
+        if (onRetry) onRetry(i + 1);
+        await new Promise((r) => setTimeout(r, waits[i]));
+      }
+    }
+  }
+
+  // ---- statická veřejná data (data/*.json) ----
+  // Akce, turnaje a seznamy přihlášených se po každé změně uloží do webu (workflow Web) – načtou se hned
+  // a Apps Script se při prohlížení nevolá. Jsou pozadu nejvýš pár minut; při odeslání přihlášky vše
+  // kontroluje server podle aktuálních údajů. Když statický soubor chybí, stránky se zeptají Apps Scriptu.
+  const staticFiles = {};
+
+  function staticJson(file) {
+    if (!staticFiles[file]) {
+      staticFiles[file] = fetch('data/' + file, { cache: 'no-cache' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => (d && d.ok ? d : null))
+        .catch(() => null);
+    }
+    return staticFiles[file];
+  }
+
+  /** {events, generatedAt} z data/events.json (club = klubová sekce), nebo null. */
+  function staticEvents(club) {
+    return staticJson(club ? 'club-events.json' : 'events.json')
+      .then((d) => (d && Array.isArray(d.events) ? d : null));
+  }
+
+  /** Akce podle adresy ze statických dat (běžné akce i klubová sekce), nebo null. */
+  async function staticEvent(slug) {
+    const lists = await Promise.all([staticEvents(false), staticEvents(true)]);
+    for (const d of lists) {
+      const hit = d && d.events.find((e) => e.slug === slug);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /** Údaje o akci: ze statických dat, jinak z Apps Scriptu (např. akce zveřejněná před chvílí). */
+  async function loadEvent(slug) {
+    const hit = await staticEvent(slug);
+    if (hit) return hit;
+    return (await get('event', { slug })).event;
   }
 
   function param(name) {
@@ -86,5 +148,5 @@
     } catch (e) { /* plné úložiště / soukromé okno – nevadí */ }
   }
 
-  global.Api = { loadConfig, get, post, param, cacheRead, cacheWrite };
+  global.Api = { loadConfig, get, post, postRetry, param, cacheRead, cacheWrite, staticJson, staticEvents, staticEvent, loadEvent };
 })(window);

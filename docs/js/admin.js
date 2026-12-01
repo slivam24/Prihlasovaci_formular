@@ -51,7 +51,9 @@
       throw new Error('Přihlaste se prosím.');
     }
     try {
-      return await window.Api.post('admin.' + action, Object.assign({ idToken }, body || {}));
+      const res = await window.Api.post('admin.' + action, Object.assign({ idToken }, body || {}));
+      if (PUBLIC_WRITES.indexOf(action) >= 0) publicChanged();
+      return res;
     } catch (e) {
       if (e.code === 'auth' || (e.code === 'forbidden' && (action === 'events' || action === 'me'))) {
         clearToken();
@@ -131,9 +133,84 @@
   }
 
   /** Upozornění na denní limit e-mailů, frontu a vypnuté zálohy. */
+  // =====================================================================
+  // Aktualizace veřejného webu (statická data se obnovují pár minut po změně)
+  // =====================================================================
+
+  // akce, po kterých se mění veřejná data (akce, turnaje, seznamy přihlášených, jméno tvůrce akce)
+  const PUBLIC_WRITES = ['saveEvent', 'copyEvent', 'deleteEvent', 'addRegistration', 'updateRegistration',
+    'setTournamentSignup', 'updateRatings', 'saveUser'];
+  let publishInfo = null; // stav z posledního system (configured, changedAt, error)
+  let localChangeAt = 0; // změna uložená v této záložce (ms)
+  let webStatusTimer = null;
+
+  function toast(text) {
+    let el = $('#toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'toast';
+      el.className = 'toast';
+      el.setAttribute('role', 'status');
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    el.hidden = false;
+    clearTimeout(el.hideTimer);
+    el.hideTimer = setTimeout(() => { el.hidden = true; }, 6000);
+  }
+
+  function publicChanged() {
+    localChangeAt = Date.now();
+    toast(publishInfo && publishInfo.configured === false
+      ? 'Uloženo. Na veřejném webu se změna projeví při příští aktualizaci webu (nejpozději druhý den).'
+      : 'Uloženo. Na veřejném webu se změna projeví do 2 minut.');
+    refreshWebStatus();
+  }
+
+  const hhmm = (ms) => new Date(ms).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+  /** Vyplní ukazatele stavu veřejného webu ([data-web-status]) podle data/meta.json. */
+  async function refreshWebStatus() {
+    clearTimeout(webStatusTimer);
+    if (!$$('[data-web-status]').length || !publishInfo) return;
+    let meta = null;
+    try {
+      const r = await fetch('data/meta.json', { cache: 'no-cache' });
+      if (r.ok) meta = await r.json();
+    } catch (e) { /* web bez statických dat */ }
+    const p = publishInfo;
+    const builtAt = meta && meta.generatedAt ? Date.parse(meta.generatedAt) : 0;
+    const serverChange = p.changedAt ? Date.parse(p.changedAt) : 0;
+    // změna z této záložky: čas prohlížeče se může o chvilku lišit od serveru
+    const changeAt = Math.max(serverChange, localChangeAt ? localChangeAt - 60000 : 0);
+    let html;
+    let pending = false;
+    if (!p.configured) {
+      html = `<p class="small muted">Veřejný web (akce a seznamy přihlášených) se aktualizuje jednou denně${builtAt ? `, naposledy ${esc(hhmm(builtAt))}` : ''}.
+        ${me && me.role === 'superadmin' ? 'Pro aktualizaci do 2 minut po každé změně nastavte GitHub token (menu Turnaje → Nastavení, viz README).' : ''}</p>`;
+    } else if (!changeAt || builtAt >= changeAt) {
+      html = `<p class="small muted">✓ Veřejný web je aktuální${builtAt ? ` (data z ${esc(hhmm(builtAt))})` : ''}.</p>`;
+    } else if (Date.now() - Math.max(changeAt, localChangeAt) < 6 * 60000) {
+      pending = true;
+      html = '<p class="small muted">⟳ Veřejný web se aktualizuje – změny se tam projeví do 2 minut. Přihlášky a administrace jsou aktuální vždy.</p>';
+    } else {
+      pending = true;
+      html = `<p class="notice-inline">Veřejný web se od ${esc(hhmm(changeAt))} neaktualizoval – návštěvníci vidí starší údaje o akcích
+        a seznamy přihlášených. Přihlášky se ukládají normálně a server je kontroluje podle aktuálních údajů.
+        Web se zkusí aktualizovat znovu do hodiny${p.error ? `. Chyba: ${esc(p.error)}` : ''}.</p>`;
+    }
+    $$('[data-web-status]').forEach((el) => { el.innerHTML = html; });
+    if (pending) webStatusTimer = setTimeout(refreshWebStatus, 20000);
+  }
+
   function systemNotice(sys) {
     if (!sys) return '';
     const out = [];
+    if (sys.publish) {
+      publishInfo = sys.publish;
+      out.push('<div data-web-status></div>');
+      setTimeout(refreshWebStatus, 0);
+    }
     const m = sys.mail || {};
     if (m.queued) {
       out.push(`<p class="notice-inline">${R.plural(m.queued, 'e-mail čeká', 'e-maily čekají', 'e-mailů čeká')} na odeslání – denní limit

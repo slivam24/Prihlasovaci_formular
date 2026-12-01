@@ -210,14 +210,14 @@ tbody tr:hover td { background: var(--row-hover); }
   .list-table tr { display: grid; grid-template-columns: 2em minmax(0, 1fr) auto auto; gap: 0 10px; padding: 6px 0; border-bottom: 1px solid var(--border); }
   .list-table td { display: block; border: 0; padding: 0; white-space: normal; }
   .list-table td:nth-child(1) { grid-row: 1 / span 2; text-align: left; color: var(--muted); }
-  .list-table td:nth-child(2) { grid-column: 2 / 4; font-weight: 600; }
-  .list-table td:nth-child(3) { grid-column: 4; grid-row: 1; color: var(--muted); }
-  .list-table td:nth-child(4), .list-table td:nth-child(5), .list-table td:nth-child(6) { grid-row: 2; font-size: 0.875rem; color: var(--muted); }
-  .list-table td:nth-child(4) { grid-column: 2; }
-  .list-table td:nth-child(5) { grid-column: 3; }
-  .list-table td:nth-child(6) { grid-column: 4; }
-  .list-table td:nth-child(5):not(:empty)::before { content: 'ELO '; }
-  .list-table td:nth-child(6):not(:empty)::before { content: 'FIDE '; }
+  /* sloupce: pořadí, jméno, klub, ELO ČR, FIDE */
+  .list-table td:nth-child(2) { grid-column: 2 / 5; font-weight: 600; }
+  .list-table td:nth-child(3), .list-table td:nth-child(4), .list-table td:nth-child(5) { grid-row: 2; font-size: 0.875rem; color: var(--muted); }
+  .list-table td:nth-child(3) { grid-column: 2; }
+  .list-table td:nth-child(4) { grid-column: 3; }
+  .list-table td:nth-child(5) { grid-column: 4; }
+  .list-table td:nth-child(4):not(:empty)::before { content: 'ELO '; }
+  .list-table td:nth-child(5):not(:empty)::before { content: 'FIDE '; }
   .list-table tbody tr:hover td { background: none; }
 }
 
@@ -254,6 +254,9 @@ button.danger, .link.danger { color: var(--danger); }
 .status { display: inline-block; font-size: 0.82rem; font-weight: 700; padding: 1px 10px; border-radius: 999px; background: var(--bg); color: var(--muted); box-shadow: inset 0 0 0 1px var(--border); white-space: nowrap; }
 .status-otevreno { background: var(--ok-soft); color: var(--ok); box-shadow: inset 0 0 0 1px var(--ok); }
 .status-koncept { background: var(--warn-soft); color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+.toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 50; max-width: calc(100% - 32px);
+  background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); }
+.toast[hidden] { display: none; }
 .notice-inline { background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn); padding: 8px 12px; border-radius: 8px; font-weight: 600; }
 .sub-card { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
 .sub-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }

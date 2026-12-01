@@ -67,6 +67,8 @@ function createGas(opts) {
   const cache = {};
   const mails = [];
   const mailQuota = { left: opts.mailQuota == null ? 100 : opts.mailQuota };
+  // ostatní adresy (GitHub API, web): opts.fetch(url, params) → { code, body }; volání se zaznamenají
+  const fetches = [];
   const owner = opts.owner || 'owner@example.cz';
 
   const spreadsheet = {
@@ -96,9 +98,14 @@ function createGas(opts) {
     },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     UrlFetchApp: {
-      fetch(url) {
+      fetch(url, params) {
         const m = String(url).match(/tokeninfo\?id_token=(.+)$/);
-        if (!m) throw new Error('UrlFetchApp: neočekávaná adresa ' + url);
+        if (!m) {
+          if (!opts.fetch) throw new Error('UrlFetchApp: neočekávaná adresa ' + url);
+          fetches.push({ url: String(url), params: params || {} });
+          const r = opts.fetch(String(url), params || {}) || { code: 404, body: '' };
+          return { getResponseCode: () => r.code, getContentText: () => (typeof r.body === 'string' ? r.body : JSON.stringify(r.body)) };
+        }
         let info = null;
         try {
           info = JSON.parse(Buffer.from(decodeURIComponent(m[1]).split('.')[1], 'base64url').toString());
@@ -131,7 +138,7 @@ function createGas(opts) {
     insert_('users', [{ email: ${JSON.stringify(owner)}, role: 'superadmin', active: 'ANO', createdAt: new Date().toISOString() }]);`, ctx);
 
   return {
-    sheets, mails, mailQuota, props, ctx,
+    sheets, mails, mailQuota, props, ctx, fetches,
     get(params) {
       reset();
       return JSON.parse(ctx.doGet({ parameter: params || {} }).content);

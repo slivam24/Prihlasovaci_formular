@@ -4,11 +4,13 @@
  * Tabulka slouží jako databáze, listy: Akce, Turnaje, Přihlášky, Správci.
  * Web (GitHub Pages) volá tento skript jako webovou aplikaci:
  *   GET  ?action=events | event&slug= | list&slug=        – veřejná data
+ *   GET  ?action=snapshot                                 – všechna veřejná data najednou pro statický web
  *   POST {action:'register', ...}                         – přihláška
  *   POST {action:'admin.*', idToken, ...}                 – administrace (Google přihlášení)
  *
  * Vlastnosti skriptu (menu Turnaje → Nastavení): GOOGLE_CLIENT_ID, SITE_URL.
  * Volitelně BREVO_API_KEY a BREVO_SENDER – e-maily přes Brevo (300/den zdarma) místo Gmailu (100/den).
+ * Volitelně GITHUB_TOKEN (a GITHUB_REPO) – po změně veřejných dat se spustí sestavení webu (statická data).
  * Menu Turnaje → Zapnout zálohy a frontu e-mailů: denní záloha tabulky, odesílání fronty, anonymizace.
  */
 
@@ -104,6 +106,7 @@ function doGet(e) {
       return { event: hit };
     }
     if (p.action === 'list') return cached_('list:' + p.slug, 600, () => publicList_(loadEventBySlug_(p.slug, true)));
+    if (p.action === 'snapshot') return publicSnapshotForWeb_();
     if (p.action === 'application') {
       const app = findApplication_(p.token);
       return applicationView_(app.ev, app.rows, new Date());
@@ -120,7 +123,8 @@ function doPost(e) {
     return json_({ ok: false, error: 'Neplatný požadavek.' });
   }
   runOneTimeSteps_();
-  return respond_(() => {
+  PUBLIC_DIRTY_.changed = false; // jednorázové kroky výše řeší hodinová kontrola, tady jen změny z požadavku
+  const out = respond_(() => {
     const action = String(body.action || '');
     // zámek si berou samy, jen na zápis do tabulky (e-mail se posílá až po jeho uvolnění)
     if (action === 'register') return register_(body, null);
@@ -133,6 +137,11 @@ function doPost(e) {
     }
     throw userError_('Neznámá akce.');
   });
+  // změna veřejných dat → sestavit web se statickými daty (chyba nesmí pokazit odpověď)
+  if (PUBLIC_DIRTY_.changed) {
+    try { requestPublish_(); } catch (err) { console.error('Spuštění aktualizace webu selhalo', err); }
+  }
+  return out;
 }
 
 function respond_(fn) {
@@ -140,7 +149,8 @@ function respond_(fn) {
     return json_(Object.assign({ ok: true }, fn()));
   } catch (err) {
     if (!err.userError) console.error(err);
-    return json_({ ok: false, error: err.userError ? err.message : 'Chyba serveru: ' + (err.message || err), code: err.code });
+    return json_(Object.assign({ ok: false, error: err.userError ? err.message : 'Chyba serveru: ' + (err.message || err), code: err.code },
+      err.userError && err.extra ? err.extra : {}));
   }
 }
 
@@ -157,7 +167,7 @@ function userError_(message, code) {
 
 function withLock_(fn) {
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(20000)) throw userError_('Server je právě vytížený, zkuste to prosím za chvíli znovu.');
+  if (!lock.tryLock(20000)) throw userError_('Server je právě vytížený, zkuste to prosím za chvíli znovu.', 'busy');
   try {
     return fn();
   } finally {
@@ -170,6 +180,14 @@ function withLock_(fn) {
 // =====================================================================
 
 const DB_CACHE_ = {};
+// listy, ze kterých se skládají veřejná data webu (akce, turnaje, seznamy přihlášených, jméno tvůrce akce)
+const PUBLIC_TABLES_ = ['events', 'tournaments', 'registrations', 'users'];
+const PUBLIC_DIRTY_ = { changed: false };
+
+function markWrite_(key) {
+  if (PUBLIC_TABLES_.indexOf(key) >= 0) PUBLIC_DIRTY_.changed = true;
+  bumpVersion_();
+}
 
 function table_(key) {
   if (DB_CACHE_[key]) return DB_CACHE_[key];
@@ -223,20 +241,20 @@ function insert_(key, objs) {
   if (need > 0) t.sh.insertRowsAfter(t.sh.getMaxRows(), need);
   t.sh.getRange(start, 1, objs.length, t.headers.length).setValues(objs.map((o) => toCells_(t, o)));
   objs.forEach((o, i) => t.rows.push(Object.assign({}, o, { _row: start + i })));
-  bumpVersion_();
+  markWrite_(key);
 }
 
 function update_(key, obj) {
   const t = table_(key);
   t.sh.getRange(obj._row, 1, 1, t.headers.length).setValues([toCells_(t, obj)]);
-  bumpVersion_();
+  markWrite_(key);
 }
 
 function remove_(key, objs) {
   const t = table_(key);
   objs.map((o) => o._row).sort((a, b) => b - a).forEach((r) => t.sh.deleteRow(r));
   delete DB_CACHE_[key];
-  bumpVersion_();
+  markWrite_(key);
 }
 
 // =====================================================================
@@ -310,11 +328,15 @@ function loadEventById_(id) {
   return ev;
 }
 
-/** Veřejná podoba akce – bez správců a interních údajů. */
-function publicEvent_(ev) {
+/**
+ * Veřejná podoba akce – bez správců a interních údajů (e-maily správců ani tvůrce se nezveřejňují).
+ * creators: {e-mail: jméno} ze seznamu správců – zveřejní se jen jméno toho, kdo akci zadal.
+ */
+function publicEvent_(ev, creators) {
   const out = {};
   ['id', 'slug', 'name', 'place', 'dateFrom', 'dateTo', 'deadline', 'status', 'kind', 'group', 'infoUrl', 'intro', 'extras']
     .forEach((k) => { out[k] = ev[k]; });
+  out.createdByName = (creators && creators[String(ev.createdBy || '').toLowerCase()]) || '';
   out.tournaments = ev.tournaments.map(stripRow_);
   // správce osobních údajů (pořadatel) – pro stránku o zpracování osobních údajů
   const iss = ev.issuer || {};
@@ -360,11 +382,26 @@ function clearPublicCache_() {
   bumpVersion_();
 }
 
+function isPublicEvent_(e) {
+  return e.status === 'otevreno' || e.status === 'uzavreno';
+}
+
 function listPublicEvents_() {
+  const creators = creatorNames_();
   return loadEvents_()
-    .filter((e) => e.status === 'otevreno' || e.status === 'uzavreno')
+    .filter(isPublicEvent_)
     .sort((a, b) => String(a.dateFrom).localeCompare(String(b.dateFrom)))
-    .map(publicEvent_);
+    .map((e) => publicEvent_(e, creators));
+}
+
+/** {e-mail správce: jméno} – jen správci s vyplněným jménem. */
+function creatorNames_() {
+  const out = {};
+  table_('users').rows.forEach((u) => {
+    const name = String(u.name || '').trim();
+    if (name) out[String(u.email).toLowerCase()] = name;
+  });
+  return out;
 }
 
 function stripRow_(o) {
@@ -534,14 +571,31 @@ function cleanDate_(s) {
 // =====================================================================
 
 function register_(body, adminUser) {
-  const { ev, result } = withLock_(() => {
+  // Formulář při výpadku spojení odešle přihlášku znovu se stejným submissionId – druhé odeslání
+  // vrátí výsledek prvního a přihláška ani e-mail se nezdvojí.
+  const sub = adminUser ? '' : String(body.submissionId || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+  const subKey = sub ? 'sub_' + sub : '';
+  const { ev, result, replay } = withLock_(() => {
+    if (subKey) {
+      const hit = CacheService.getScriptCache().get(subKey);
+      if (hit) return { replay: JSON.parse(hit) };
+    }
     const ev = adminUser ? loadEventById_(body.eventId) : loadEventBySlug_(body.slug, true);
     if (adminUser) assertCanEdit_(adminUser, ev);
     const regs = table_('registrations').rows.filter((r) => r.eventId === ev.id);
     const result = processRegistration_(body, ev, regs, new Date(),
       { admin: !!adminUser, adminEmail: adminUser ? adminUser.email : '' });
-    if (!result.ok) throw userError_(result.error);
+    if (!result.ok) {
+      const err = userError_(result.error);
+      // web mohl mít starší údaje o akci (statická data se obnovují s pár minutovým zpožděním) –
+      // formulář si podle aktuálních údajů hned upraví nabídku a vyplněné údaje zachová
+      if (!adminUser) err.extra = { event: publicEvent_(ev, creatorNames_()) };
+      throw err;
+    }
     insert_('registrations', result.rows);
+    if (subKey) {
+      CacheService.getScriptCache().put(subKey, JSON.stringify({ id: result.applicationId, editToken: result.editToken }), 21600);
+    }
     if (adminUser) {
       logChanges_(ev, result.applicationId, result.rows.map((r) => ({
         registrationId: r.id, action: 'přidáno pořadatelem', detail: `${r.surname} ${r.firstName} – ${tourShortById_(ev, r.tournamentId)}`,
@@ -550,6 +604,7 @@ function register_(body, adminUser) {
     SpreadsheetApp.flush();
     return { ev, result };
   });
+  if (replay) return { id: replay.id, editToken: replay.editToken, mailDelayed: false, repeated: true };
   // e-mail až mimo zámek: odeslání trvá a ostatní přihlášky by zatím čekaly
   const email = String(body.email || '').trim();
   let mailDelayed = false;
@@ -879,22 +934,26 @@ function samePlayer_(a, b) {
 /** Veřejný seznam přihlášených (bez e-mailů a interních poznámek). */
 function publicList_(ev) {
   const regs = table_('registrations').rows.filter((r) => r.eventId === ev.id && r.status !== CANCELLED);
-  return buildPublicList_(ev, regs);
+  return buildPublicList_(ev, regs, creatorNames_());
 }
 
-function buildPublicList_(ev, regs) {
+/**
+ * Veřejný seznam přihlášených. Jen údaje jako v listině LOK (jméno, titul, klub, rating) a zařazení
+ * v turnaji – bez e-mailů, ročníků narození a jmen kapitánů / vedoucích družstev.
+ */
+function buildPublicList_(ev, regs, creators) {
   const pub = (r) => {
     const p = rowToPlayer_(r);
-    return { name: fullName_(p), title: p.title, year: p.year, club: p.club, rn: p.rn, rf: p.rf, board: toInt_(r.board), category: toInt_(r.category) || '' };
+    return { name: fullName_(p), title: p.title, club: p.club, rn: p.rn, rf: p.rf, board: toInt_(r.board), category: toInt_(r.category) || '' };
   };
   const byRating = (a, b) => (b.rf - a.rf) || (b.rn - a.rn) || a.name.localeCompare(b.name, 'cs');
-  const out = { event: publicEvent_(ev), updated: new Date().toISOString(), tournaments: {}, teams: {} };
+  const out = { event: publicEvent_(ev, creators), updated: new Date().toISOString(), tournaments: {}, teams: {} };
   ev.tournaments.forEach((t) => {
     const sel = regs.filter((r) => r.tournamentId === t.id);
     if (t.type === 'team') {
       const byTeam = {};
       sel.forEach((r) => {
-        if (!byTeam[r.team]) byTeam[r.team] = { team: r.team, captain: r.captain, players: [] };
+        if (!byTeam[r.team]) byTeam[r.team] = { team: r.team, players: [] };
         if (!isTeamRow_(r)) byTeam[r.team].players.push(pub(r));
       });
       out.teams[t.id] = Object.keys(byTeam).map((k) => {
@@ -939,7 +998,7 @@ function sendConfirmation_(ev, email, result) {
   const editUrl = editUrl_(result.editToken);
   if (editUrl) lines.push('', 'Odhlášení nebo změna ubytování a dalších údajů:', editUrl);
   const site = PropertiesService.getScriptProperties().getProperty('SITE_URL');
-  if (site) lines.push(`Seznam přihlášených: ${site.replace(/\/$/, '')}/seznam.html?akce=${ev.slug}`);
+  if (site) lines.push(`Seznam přihlášených: ${site.replace(/\/$/, '')}/seznam.html?akce=${ev.slug} (přihláška se v něm objeví do několika minut)`);
   if (ev.infoUrl) lines.push(`Informace: ${ev.infoUrl}`);
   lines.push('', 'Pokud chcete přihlášku změnit nebo zrušit, odpovězte prosím na tento e-mail.');
   const opts = { to: email, subject: `Přihláška – ${ev.name}`, body: lines.join('\n'), name: ev.name };
@@ -1908,6 +1967,7 @@ function processMailQueue_() {
 
 function systemStatus_(user) {
   const out = { mail: { provider: mailProvider_(), queued: 0, remaining: null } };
+  try { out.publish = publishStatus_(user); } catch (e) { /* bez oprávnění */ }
   try {
     out.mail.queued = table_('mails').rows.filter((r) => r.status === MAIL_QUEUED).length;
     if (out.mail.provider === 'gmail') out.mail.remaining = MailApp.getRemainingDailyQuota();
@@ -1918,6 +1978,137 @@ function systemStatus_(user) {
       out.lastBackup = PropertiesService.getScriptProperties().getProperty('LAST_BACKUP') || '';
     } catch (e) { out.jobs = false; }
   }
+  return out;
+}
+
+// =====================================================================
+// Statická veřejná data webu (GitHub Pages)
+// =====================================================================
+// Veřejná data (akce, turnaje, seznamy přihlášených) se při sestavení webu stáhnou z ?action=snapshot
+// a uloží do webu jako soubory – stránky se pak načítají hned a Apps Script se volá jen pro přihlášku,
+// změny přihlášky a administraci. Po změně veřejných dat skript spustí sestavení webu (workflow web.yml)
+// přes GitHub API; web je aktuální zhruba do 2 minut. Bez GITHUB_TOKEN se web obnovuje jen jednou denně
+// a při nasazení nového kódu.
+
+const PUBLISH_CHANGED_ = 'PUBLISH_CHANGED_AT'; // poslední změna veřejných dat (ms)
+const PUBLISH_DISPATCHED_ = 'PUBLISH_DISPATCHED_AT'; // kdy se naposledy spustilo sestavení webu (ms)
+const PUBLISH_FETCHED_ = 'PUBLISH_FETCHED_AT'; // kdy si sestavení naposledy stáhlo data (ms)
+const PUBLISH_ERROR_ = 'PUBLISH_ERROR'; // poslední chyba spuštění (text)
+// spuštěné sestavení, které si data ještě nestáhlo, zahrne i novější změny; po této době se spustí znovu
+const PUBLISH_RETRY_MS_ = 15 * 60 * 1000;
+const DEFAULT_GITHUB_REPO_ = 'slivam24/Prihlasovaci_formular';
+const PUBLISH_WORKFLOW_ = 'web.yml';
+
+/** Veřejná data pro statický web, bez časových údajů (podle obsahu se pozná, jestli je web aktuální). */
+function publicSnapshot_() {
+  const creators = creatorNames_();
+  const events = loadEvents_().filter(isPublicEvent_)
+    .sort((a, b) => String(a.dateFrom).localeCompare(String(b.dateFrom)));
+  const regsByEvent = {};
+  table_('registrations').rows.forEach((r) => {
+    if (r.status === CANCELLED) return;
+    (regsByEvent[r.eventId] = regsByEvent[r.eventId] || []).push(r);
+  });
+  const pubEvents = events.map((e) => publicEvent_(e, creators));
+  const lists = {};
+  events.forEach((e) => {
+    const list = buildPublicList_(e, regsByEvent[e.id] || [], creators);
+    delete list.updated;
+    delete list.event; // údaje o akci má web v seznamu akcí
+    lists[e.slug] = list;
+  });
+  return {
+    events: pubEvents.filter((e) => e.kind !== 'club'),
+    clubEvents: pubEvents.filter((e) => e.kind === 'club'),
+    lists,
+  };
+}
+
+function snapshotHash_(snap) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify(snap))).slice(0, 32);
+}
+
+/** ?action=snapshot – volá workflow při sestavení webu. */
+function publicSnapshotForWeb_() {
+  // čas stažení se zapíše před čtením dat: změna uložená po něm spustí další sestavení
+  PropertiesService.getScriptProperties().setProperty(PUBLISH_FETCHED_, String(Date.now()));
+  const snap = publicSnapshot_();
+  return Object.assign({ generatedAt: new Date().toISOString(), hash: snapshotHash_(snap) }, snap);
+}
+
+/** Po změně veřejných dat: spustí sestavení webu, pokud už nějaké nečeká na stažení dat. */
+function requestPublish_() {
+  const props = PropertiesService.getScriptProperties();
+  const now = Date.now();
+  props.setProperty(PUBLISH_CHANGED_, String(now));
+  const dispatched = Number(props.getProperty(PUBLISH_DISPATCHED_)) || 0;
+  const fetched = Number(props.getProperty(PUBLISH_FETCHED_)) || 0;
+  if (dispatched > fetched && now - dispatched < PUBLISH_RETRY_MS_) return false;
+  return dispatchPublish_(props, now);
+}
+
+/** Spustí workflow web.yml (jen obnova dat, bez stahování listiny LOK). */
+function dispatchPublish_(props, now) {
+  const token = props.getProperty('GITHUB_TOKEN');
+  if (!token) return false;
+  const repo = props.getProperty('GITHUB_REPO') || DEFAULT_GITHUB_REPO_;
+  const res = UrlFetchApp.fetch(`https://api.github.com/repos/${repo}/actions/workflows/${PUBLISH_WORKFLOW_}/dispatches`, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+    payload: JSON.stringify({ ref: 'main', inputs: { data_only: 'true' } }),
+    muteHttpExceptions: true,
+  });
+  const code = res.getResponseCode();
+  if (code === 204) {
+    props.setProperty(PUBLISH_DISPATCHED_, String(now));
+    props.setProperty(PUBLISH_ERROR_, '');
+    return true;
+  }
+  let msg = '';
+  try { msg = JSON.parse(res.getContentText()).message || ''; } catch (e) { /* není JSON */ }
+  const hint = code === 401 ? 'GitHub token je neplatný nebo vypršel.'
+    : code === 403 || code === 404 ? 'GitHub token nemá oprávnění spouštět workflow v repozitáři ' + repo + '.'
+      : 'GitHub odpověděl chybou ' + code + '.';
+  props.setProperty(PUBLISH_ERROR_, (hint + (msg ? ' (' + msg + ')' : '')).slice(0, 300));
+  console.error('Spuštění aktualizace webu selhalo', code, msg);
+  return false;
+}
+
+/**
+ * Pojistka (hodinová úloha): porovná veřejná data s tím, co je na webu (data/meta.json), a když web
+ * není aktuální – třeba po ruční úpravě tabulky nebo nepovedeném sestavení – spustí sestavení znovu.
+ */
+function publishCheck_() {
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('GITHUB_TOKEN')) return false;
+  const now = Date.now();
+  const dispatched = Number(props.getProperty(PUBLISH_DISPATCHED_)) || 0;
+  const fetched = Number(props.getProperty(PUBLISH_FETCHED_)) || 0;
+  if (dispatched > fetched && now - dispatched < PUBLISH_RETRY_MS_) return false; // sestavení právě běží
+  const hash = snapshotHash_(publicSnapshot_());
+  let live = '';
+  const site = String(props.getProperty('SITE_URL') || '').replace(/\/?$/, '/');
+  if (/^https?:\/\//.test(site)) {
+    try {
+      const res = UrlFetchApp.fetch(site + 'data/meta.json?t=' + now, { muteHttpExceptions: true });
+      if (res.getResponseCode() === 200) live = String(JSON.parse(res.getContentText()).hash || '');
+    } catch (e) { /* web nedostupný – sestaví se znovu */ }
+  }
+  if (live === hash) return false;
+  props.setProperty(PUBLISH_CHANGED_, String(now));
+  return dispatchPublish_(props, now);
+}
+
+/** Stav aktualizace webu pro administraci. */
+function publishStatus_(user) {
+  const props = PropertiesService.getScriptProperties();
+  const iso = (k) => {
+    const n = Number(props.getProperty(k)) || 0;
+    return n ? new Date(n).toISOString() : '';
+  };
+  const out = { configured: !!props.getProperty('GITHUB_TOKEN'), changedAt: iso(PUBLISH_CHANGED_), dispatchedAt: iso(PUBLISH_DISPATCHED_) };
+  if (user && user.role === 'superadmin') out.error = props.getProperty(PUBLISH_ERROR_) || '';
   return out;
 }
 
@@ -1935,6 +2126,7 @@ const JOB_HANDLERS = ['hourlyJobs', 'dailyJobs'];
 
 function hourlyJobs() {
   processMailQueue_();
+  try { publishCheck_(); } catch (e) { console.error('Kontrola aktualizace webu selhala', e); }
 }
 
 function dailyJobs() {
@@ -2111,7 +2303,9 @@ function setup() {
     insert_('users', [{ email: owner, name: '', club: '', role: 'superadmin', active: YES, createdAt: new Date().toISOString() }]);
   }
   const ask = (key, title, hint) => {
-    const res = ui.prompt(title, hint + '\nAktuálně: ' + (props.getProperty(key) || '(nenastaveno)') +
+    const cur = props.getProperty(key);
+    const shown = !cur ? '(nenastaveno)' : /TOKEN/.test(key) ? '(nastaveno, končí …' + cur.slice(-4) + ')' : cur;
+    const res = ui.prompt(title, hint + '\nAktuálně: ' + shown +
       '\n(Prázdné = beze změny)', ui.ButtonSet.OK_CANCEL);
     if (res.getSelectedButton() !== ui.Button.OK) return false;
     const v = res.getResponseText().trim();
@@ -2120,6 +2314,8 @@ function setup() {
   };
   if (!ask('GOOGLE_CLIENT_ID', 'Google Client ID', 'ID klienta OAuth z Google Cloud Console (končí .apps.googleusercontent.com).')) return;
   ask('SITE_URL', 'Adresa webu', 'Např. https://UZIVATEL.github.io/Prihlasovaci_formular/');
+  ask('GITHUB_TOKEN', 'GitHub token (aktualizace webu)', 'Token jen pro repozitář webu s oprávněním Actions: Read and write (viz README). ' +
+    'Po každé změně akce nebo přihlášky se web aktualizuje do 2 minut.');
   ui.alert(`Hotovo. Hlavní správce: ${owner}.`);
 }
 
