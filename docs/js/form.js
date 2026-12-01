@@ -756,7 +756,7 @@
   async function loadPlayers() {
     try {
       const res = await fetch('data/players.json');
-      if (!res.ok) throw new Error(res.status);
+      if (!res.ok) throw new Error(String(res.status));
       db = new window.Players.PlayerDB(await res.json());
       const when = db.generated ? new Date(db.generated).toLocaleDateString('cs-CZ') : '';
       $('#db-info').textContent = `Našeptávač: listina LOK (${db.size.toLocaleString('cs-CZ')} hráčů${when ? ', načteno ' + when : ''}).`;

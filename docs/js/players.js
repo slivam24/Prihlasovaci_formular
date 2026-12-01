@@ -123,6 +123,7 @@
       const nums = tokens.filter((t) => /^\d+$/.test(t));
       if (!text.length && nums.every((t) => t.length < 2)) return [];
 
+      /** @type {Array<[number, number, any]>} */
       const hits = [];
       for (let i = 0; i < this.players.length; i++) {
         const words = this.words[i];

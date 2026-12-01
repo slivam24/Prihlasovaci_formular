@@ -158,7 +158,12 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
+/**
+ * Chyba pro uživatele (text se ukáže na webu); extra = další údaje do odpovědi.
+ * @returns {Error & {userError?: boolean, code?: string, extra?: object}}
+ */
 function userError_(message, code) {
+  /** @type {Error & {userError?: boolean, code?: string, extra?: object}} */
   const err = new Error(message);
   err.userError = true;
   if (code) err.code = code;
@@ -474,6 +479,7 @@ function sanitizeEvent_(input, existingEvents, currentId) {
         const rt = FEE_RULE_TYPES.indexOf(r && r.type) >= 0 ? r.type : '';
         const price = cleanPrice_(r && r.price);
         if (!rt || price == null) return null;
+        /** @type {string|number} */
         let value = '';
         if (rt === 'titles') value = String(r.value || '').toUpperCase().split(/[\s,;]+/).filter(Boolean).slice(0, 10).join(', ');
         else if (rt !== 'women') value = toInt_(r.value) || '';

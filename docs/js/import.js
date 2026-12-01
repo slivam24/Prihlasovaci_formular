@@ -73,7 +73,7 @@ Pravidla:
       return '';
     }
     const iso = `${m[1]}-${String(m[2]).padStart(2, '0')}-${String(m[3]).padStart(2, '0')}`;
-    if (isNaN(new Date(iso + 'T12:00:00'))) {
+    if (isNaN(new Date(iso + 'T12:00:00').getTime())) {
       warnings.push(`${field}: „${s}“ není platné datum, vyplňte ho ručně.`);
       return '';
     }

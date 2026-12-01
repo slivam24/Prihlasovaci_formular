@@ -20,17 +20,26 @@
     return cfg.apiUrl;
   }
 
+  /**
+   * Chyba z API s doplňujícími údaji (code, data, retryable).
+   * @param {string} message
+   * @returns {Error & {code?: string, data?: any, retryable?: boolean}}
+   */
+  function apiError(message) {
+    return new Error(message);
+  }
+
   async function handle(res) {
     let data;
     try {
       data = await res.json();
     } catch (e) {
-      const err = new Error('Server vrátil neplatnou odpověď.');
+      const err = apiError('Server vrátil neplatnou odpověď.');
       err.retryable = true; // výpadek nebo přetížení Googlu (stránka s chybou místo JSONu)
       throw err;
     }
     if (!data.ok) {
-      const err = new Error(data.error || 'Neznámá chyba serveru.');
+      const err = apiError(data.error || 'Neznámá chyba serveru.');
       err.code = data.code;
       err.data = data; // např. aktuální údaje o akci, když server přihlášku odmítl
       if (data.code === 'busy') err.retryable = true;
@@ -62,7 +71,7 @@
         body: JSON.stringify(Object.assign({ action }, body || {})),
       });
     } catch (e) {
-      const err = new Error('Nepodařilo se spojit se serverem. Zkontrolujte připojení k internetu.');
+      const err = apiError('Nepodařilo se spojit se serverem. Zkontrolujte připojení k internetu.');
       err.retryable = true;
       throw err;
     }

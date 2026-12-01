@@ -1,0 +1,17 @@
+{
+  // Kontrola typů webu (docs/js) bez sestavování: npm run typecheck.
+  // Apps Script (apps-script/*.gs) kontroluje scripts/typecheck.js zvlášť.
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "types": [],
+    "strict": false,
+    "skipLibCheck": true
+  },
+  "include": ["docs/js/*.js", "types/web.d.ts"]
+}

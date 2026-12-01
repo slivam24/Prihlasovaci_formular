@@ -18,7 +18,7 @@
     if (event.status && event.status !== 'otevreno') return true;
     if (!event.deadline) return false;
     const end = new Date(String(event.deadline).includes('T') ? event.deadline : event.deadline + 'T23:59:59');
-    return !isNaN(end) && (now || new Date()) > end;
+    return !isNaN(end.getTime()) && (now || new Date()) > end;
   }
 
   function ruleText(t) {

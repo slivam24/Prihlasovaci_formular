@@ -9,7 +9,7 @@
 
   /**
    * @param {HTMLElement} root
-   * @param {{boards:number, reserves:number, tournament?:object,
+   * @param {{boards:number, reserves:number, tournament?:object, event?:object,
    *          moveTargets?:()=>Array<{id:string,label:string}>, onMove?:(p,id)=>void, onChange?:()=>void}} opts
    */
   function createRoster(root, opts) {

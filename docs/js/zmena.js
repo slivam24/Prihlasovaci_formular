@@ -44,7 +44,7 @@
   function loadDb() {
     if (!dbPromise) {
       dbPromise = fetch('data/players.json').then((r) => {
-        if (!r.ok) throw new Error(r.status);
+        if (!r.ok) throw new Error(String(r.status));
         return r.json();
       }).then((json) => { db = new window.Players.PlayerDB(json); return db; });
     }

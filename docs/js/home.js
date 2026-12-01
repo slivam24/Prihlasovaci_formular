@@ -40,7 +40,7 @@
 
   function deadlineInfo(ev) {
     if (!ev.deadline || R.isClosed(ev)) return null;
-    const days = Math.round((parse(ev.deadline) - today()) / DAY);
+    const days = Math.round((+parse(ev.deadline) - +today()) / DAY);
     if (days < 0) return null;
     if (days === 0) return { text: 'uzávěrka dnes', soon: true };
     if (days === 1) return { text: 'uzávěrka zítra', soon: true };
@@ -225,8 +225,8 @@
       }
       // akce v týdnu: delší a dřívější první, každá do prvního volného řádku (lane)
       const inWeek = spans.filter((x) => x.from <= wEnd && x.to >= wStart).map((x) => {
-        const a = x.from < wStart ? 0 : Math.round((x.from - wStart) / DAY);
-        const b = x.to > wEnd ? 6 : Math.round((x.to - wStart) / DAY);
+        const a = x.from < wStart ? 0 : Math.round((+x.from - +wStart) / DAY);
+        const b = x.to > wEnd ? 6 : Math.round((+x.to - +wStart) / DAY);
         return { x, a, b, left: x.from < wStart, right: x.to > wEnd };
       }).sort((p, q) => p.a - q.a || (q.b - q.a) - (p.b - p.a));
       const lanes = [];

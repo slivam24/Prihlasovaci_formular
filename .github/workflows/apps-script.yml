@@ -36,6 +36,12 @@ jobs:
       - name: Testy
         run: node --test tests/*.test.js
 
+      # TypeScript jen kontroluje (web i Apps Script zůstávají obyčejný JavaScript), viz scripts/typecheck.js
+      - name: Kontrola typů
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+
       - name: Kontrola nastavení
         id: check
         env:

@@ -1,0 +1,14 @@
+{
+  "name": "prihlasovaci-formular",
+  "private": true,
+  "description": "Přihlášky na šachové turnaje – web (GitHub Pages) a backend (Google Apps Script). Web se nesestavuje, npm je jen pro testy a kontrolu typů.",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "typecheck": "node scripts/typecheck.js",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@types/google-apps-script": "2.0.18",
+    "typescript": "5.9.3"
+  }
+}

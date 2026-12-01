@@ -42,6 +42,13 @@ jobs:
       - name: Testy
         run: node --test tests/*.test.js
 
+      # TypeScript jen kontroluje (web i Apps Script zůstávají obyčejný JavaScript), viz scripts/typecheck.js
+      - name: Kontrola typů
+        if: ${{ !inputs.data_only }}
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+
       - id: pages
         uses: actions/configure-pages@v5
 

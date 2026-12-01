@@ -108,12 +108,14 @@ hráč / pořadatel ──► web na GitHub Pages ◄─────────
 |---|---|
 | `docs/` | web (GitHub Pages): `index.html`, `prihlaska.html`, `seznam.html`, `admin.html`, `o-aplikaci.html` (návod a seznam změn) |
 | `docs/config.json` | adresa backendu (`apiUrl`), Google Client ID, věkové kategorie pro export, `testBanner` – pruh nahoře na všech stránkách (např. „Testovací provoz“; smazáním řádku zmizí) |
-| `docs/js/` | `players.js` (našeptávač), `picker.js` (výběr hráče), `rules.js` (pravidla turnajů), `sm.js` (export SM), `admin.js` … |
+| `docs/js/` | `players.js` (našeptávač), `picker.js` (výběr hráče), `rules.js` (pravidla turnajů), `sm.js` (export SM), `api.js` (backend a statická data) … |
+| `docs/js/admin-*.js` | administrace po částech: `admin-core.js` (přihlášení, volání API, sdílený stav a pomocné funkce), `admin-events.js` (přehled akcí), `admin-editor.js` (editor akce), `admin-event.js` (detail akce a přihlášky), `admin-payments.js` (platby, doklady, prezence), `admin-users.js` (správci), `admin.js` (směrování, načítá se poslední). Části si funkce předávají přes `window.Admin` |
 | `apps-script/Code.gs` | backend: API, databáze nad Google Sheetem, e-maily, ověření přihlášení |
 | `scripts/convert_lok.py` | převod `lok_sm_cz.xls` → `docs/data/players.json` |
 | `scripts/static-data.js` | stažení veřejných dat z Apps Scriptu → `docs/data/events.json`, `docs/data/lists/…` |
 | `.github/workflows/web.yml` | testy, stažení LOK a veřejných dat, nasazení webu (při změně v `main`, každý den a po změně dat) |
 | `tests/` | testy + simulace Google služeb (`gas-mock.js`) + vývojový server |
+| `package.json`, `tsconfig.json`, `types/`, `scripts/typecheck.js` | jen pro vývoj: kontrola typů TypeScriptem (web i Apps Script zůstávají obyčejný JavaScript, nic se nesestavuje) |
 
 ## Zprovoznění (jednou)
 
@@ -224,8 +226,14 @@ U každého turnaje v administraci jsou tlačítka **.TXT** a **.xlsx**. Formát
 pip install xlrd==2.0.1
 python scripts/convert_lok.py --download docs/data/players.json   # nebo --input lok_sm_cz.xls
 node tests/dev-server.js 8000      # web + backend v paměti, http://localhost:8000
-node --test tests/*.test.js        # testy
+npm install                        # jednou: TypeScript pro kontrolu typů
+npm run check                      # kontrola typů + testy (totéž běží na GitHubu před nasazením)
 ```
+
+**Kontrola typů** (`npm run typecheck`) projde web (`docs/js`) i Apps Script (`apps-script/*.gs`, s typy Google služeb)
+a najde překlepy v názvech funkcí a proměnných, neznámé metody Google služeb nebo špatný počet argumentů – dřív, než se
+kód nasadí. Kód se kvůli tomu nemění ani nesestavuje; kde si TypeScript typ neodvodí, pomůže komentář `/** @type {…} */`.
+Globální objekty webu (`window.Rules`, `window.Api`, …) popisuje `types/web.d.ts`.
 
 Vývojový server spouští skutečný `Code.gs` nad simulovanou tabulkou a založí ukázkovou akci.
 Do administrace se přihlásíte bez Googlu (účet `owner@example.cz`).
