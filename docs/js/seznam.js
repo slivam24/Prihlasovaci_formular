@@ -1,4 +1,7 @@
-/* Veřejný seznam přihlášených – seznam.html?akce=<adresa akce>. */
+/* Veřejný seznam přihlášených – seznam.html?akce=<adresa akce>.
+ * Jen údaje jako v listině LOK (jméno, titul, klub, rating), bez ročníků a jmen kapitánů.
+ * Načítá se ze statických dat webu (data/lists/<adresa>.json), která se obnovují pár minut po každé
+ * přihlášce; když chybí, zeptá se Apps Scriptu. */
 (function () {
   'use strict';
 
@@ -10,14 +13,13 @@
     return `<tr>
       <td class="num">${i + 1}.</td>
       <td>${esc(p.name)}${p.title ? ` <span class="badge">${esc(p.title)}</span>` : ''}${p.category ? ` <span class="badge muted-badge" title="${esc(R.categoryLabel(p.category))}">kat. ${esc(p.category)}</span>` : ''}</td>
-      <td class="num">${esc(p.year || '')}</td>
       <td>${esc(p.club)}</td>
       <td class="num">${p.rn || ''}</td>
       <td class="num">${p.rf || ''}</td>
     </tr>`;
   }
 
-  const head = '<thead><tr><th></th><th>Jméno</th><th>Ročník</th><th>Klub</th><th>ELO ČR</th><th>FIDE</th></tr></thead>';
+  const head = '<thead><tr><th></th><th>Jméno</th><th>Klub</th><th>ELO ČR</th><th>FIDE</th></tr></thead>';
   // na telefonu se řádek tabulky zobrazí jako dva řádky textu (viz .list-table ve style.css)
   const table = (players) => `<div class="table-wrap"><table class="list-table">${head}<tbody>${players.map(playerRow).join('')}</tbody></table></div>`;
 
@@ -49,7 +51,7 @@
         toc.push(`<a href="#${esc(anchor)}">${esc(t.short || t.name)} (${teams.length})</a>`);
         out.push(`<section class="card" id="${esc(anchor)}"><h2>${esc(R.tournamentLabel(t))}</h2>
           <p class="muted">Přihlášených družstev: ${teams.length}${cap}</p>
-          ${teams.map((tm) => `<h3>${esc(tm.team)} <span class="muted small">kapitán: ${esc(tm.captain)}</span></h3>
+          ${teams.map((tm) => `<h3>${esc(tm.team)}</h3>
             ${tm.players.length ? table(tm.players) : '<p class="muted small">Soupiska bude doplněna.</p>'}`).join('')}
         </section>`);
       } else {
@@ -67,13 +69,20 @@
     }
     $('#lists').innerHTML = out.join('');
     const at = new Date(data.updated).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-    $('#status').textContent = 'Stav k ' + at + '. Seřazeno podle ratingu.';
+    $('#status').textContent = 'Stav k ' + at + '. Seřazeno podle ratingu. Seznam se obnovuje pár minut po každé přihlášce či odhlášce.';
   }
 
   async function init() {
     const slug = window.Api.param('akce');
     if (!slug) { location.replace('./'); return; }
-    // poslední známý seznam hned, aktuální po načtení
+    // statická data webu: seznam a k němu údaje o akci
+    const [list, ev] = await Promise.all([window.Api.staticJson('lists/' + slug + '.json'), window.Api.staticEvent(slug)]);
+    if (list && ev) {
+      render(Object.assign({}, list, { event: ev }));
+      document.getElementById('loading').hidden = true;
+      return;
+    }
+    // statický seznam chybí (akce zveřejněná před chvílí) – poslední známý z prohlížeče a aktuální z Apps Scriptu
     const cached = window.Api.cacheRead('list:' + slug, 7 * 864e5);
     if (cached) {
       render(cached);

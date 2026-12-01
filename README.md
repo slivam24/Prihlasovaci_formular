@@ -69,15 +69,35 @@ s **našeptáváním z listiny LOK**. Přihlášky jde exportovat **přímo pro 
 - **barvy akcí** podle značení termínového kalendáře (krajské, republikové, mládež, mládež ŠSČR, ostatní) – v přehledech
   i kalendáři, s legendou, která zároveň filtruje; nastavuje se v editoru („Barva v přehledu“).
 
-Při každém nasazení webu (a denně) uloží GitHub Action i seznam akcí z Apps Scriptu do `data/events.json`
-a `data/club-events.json`. Úvodní stránka a klubová sekce je při první návštěvě ukážou hned, aktuální stav
-si pak dotáhnou z Apps Scriptu (ten startuje i 5–7 s).
+### Statická veřejná data (rychlé načítání)
+
+Apps Script odpovídá 3–8 s, proto si web veřejná data nebere z něj, ale ze souborů uložených přímo na webu:
+
+| Veřejné – soubory na GitHub Pages | Neveřejné – jen přes Apps Script |
+|---|---|
+| akce, turnaje, doplňující otázky, pořadatel (údaje z propozic), jméno tvůrce akce | přihlášky (e-maily, ročníky, doplňky, poznámky, odkazy pro změnu) |
+| klubová sekce | kapitáni / vedoucí družstev, záznam změn, doklady a platby |
+| seznamy přihlášených: jméno, titul, klub, ELO ČR, FIDE, šachovnice, kategorie | e-maily správců, fronta e-mailů, klíče, akce v konceptu a archivu |
+| listina LOK (našeptávač) | odeslání přihlášky, změny přes odkaz z e-mailu, administrace |
+
+- Workflow **Web** stáhne `?action=snapshot` a uloží `data/events.json`, `data/club-events.json`, `data/lists/<adresa>.json`
+  a `data/meta.json` (`scripts/static-data.js`). Soubory jsou jen v nasazeném webu, **ne v gitu** – po odhlášce nebo
+  anonymizaci z webu opravdu zmizí.
+- Po každé změně veřejných dat (uložení akce, přihláška, odhláška…) Apps Script spustí workflow **Web** v režimu
+  „jen data“ (GitHub token, viz níže) – **web je aktuální do 2 minut**. Při sérii přihlášek běží nejvýš jedno
+  sestavení a jedno čeká, takže se GitHub nezahltí.
+- Pojistky: hodinová úloha porovná data s webem (`data/meta.json`) a případně sestavení spustí znovu (i po ruční úpravě
+  tabulky); když statický soubor chybí, stránky se zeptají Apps Scriptu; přihlášku vždy kontroluje server podle
+  aktuálních údajů a při odmítnutí pošle formuláři aktuální údaje o akci.
+- Administrace ukazuje, jestli je veřejný web aktuální.
 
 ```
 elo.miramal.com (LOK + rapid LOK) ──(GitHub Action, denně)──► data/players.json ──► našeptávač
                                                                    │
+Apps Script ?action=snapshot ──(GitHub Action po každé změně)──► data/events.json, data/lists/… 
+                                                                   │
 hráč / pořadatel ──► web na GitHub Pages ◄─────────────────────────┘
-                          │  (JSON API)
+                          │  (JSON API: přihláška, změny, administrace)
                           ▼
             Google Apps Script ──► Google Sheet (listy Akce, Turnaje, Přihlášky, Správci)
 ```
@@ -91,7 +111,8 @@ hráč / pořadatel ──► web na GitHub Pages ◄─────────
 | `docs/js/` | `players.js` (našeptávač), `picker.js` (výběr hráče), `rules.js` (pravidla turnajů), `sm.js` (export SM), `admin.js` … |
 | `apps-script/Code.gs` | backend: API, databáze nad Google Sheetem, e-maily, ověření přihlášení |
 | `scripts/convert_lok.py` | převod `lok_sm_cz.xls` → `docs/data/players.json` |
-| `.github/workflows/web.yml` | testy, stažení LOK a nasazení webu (při změně v `main` a každý den) |
+| `scripts/static-data.js` | stažení veřejných dat z Apps Scriptu → `docs/data/events.json`, `docs/data/lists/…` |
+| `.github/workflows/web.yml` | testy, stažení LOK a veřejných dat, nasazení webu (při změně v `main`, každý den a po změně dat) |
 | `tests/` | testy + simulace Google služeb (`gas-mock.js`) + vývojový server |
 
 ## Zprovoznění (jednou)
@@ -151,6 +172,24 @@ Workflow `.github/workflows/apps-script.yml` po každé změně v `apps-script/`
 
 ID nasazení se bere z `apiUrl` v `docs/config.json`. Přihlašovací údaje clasp dávají přístup ke všem
 Apps Script projektům účtu – uchovávejte je jen v GitHub Secrets.
+
+### 5. Aktualizace webu po každé změně (GitHub token)
+Bez tokenu se veřejná data na webu obnovují jen jednou denně a při nasazení nového kódu. S tokenem do 2 minut
+po každé změně akce nebo přihlášce.
+
+1. GitHub → vpravo nahoře profil → **Settings → Developer settings → Personal access tokens → Fine-grained tokens →
+   Generate new token**.
+2. Název např. `Přihlášky – aktualizace webu`, **Expiration** podle uvážení (po vypršení je potřeba vytvořit nový).
+3. **Repository access → Only select repositories** → jen repozitář s webem.
+4. **Permissions → Repository permissions → Actions: Read and write** (nic dalšího není potřeba). Vytvořte token a zkopírujte ho.
+5. V tabulce s daty **Turnaje → Nastavení** – v okně „GitHub token“ ho vložte (ostatní okna stačí potvrdit prázdná).
+   Jde to i ručně: Apps Script → Nastavení projektu → Vlastnosti skriptu → `GITHUB_TOKEN`.
+6. Volitelně `GITHUB_REPO` (výchozí `slivam24/Prihlasovaci_formular`), když je web v jiném repozitáři.
+7. Zkontrolujte, že jsou zapnuté automatické úlohy (**Turnaje → Zapnout zálohy a frontu e-mailů**) – hodinová úloha
+   je pojistka, když se aktualizace nepovede.
+
+Token umí jen spouštět workflow v jednom repozitáři. Je uložený ve vlastnostech skriptu, ne v kódu webu.
+Když vyprší nebo je neplatný, administrace hlavnímu správci ukáže chybu.
 
 ### E-maily přes Brevo (volitelné)
 Gmail účet smí ze skriptu poslat asi 100 e-mailů denně. Při větším provozu:

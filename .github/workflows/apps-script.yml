@@ -21,6 +21,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write # spuštění workflow Web po nasazení (obnova statických dat novým kódem)
 
 jobs:
   deploy:
@@ -77,3 +78,10 @@ jobs:
       - name: Aktualizovat nasazení
         if: steps.check.outputs.ready == 'true'
         run: clasp update-deployment "${{ steps.check.outputs.deployment_id }}" --description "GitHub ${GITHUB_SHA::7}"
+
+      # web mohl mezitím stáhnout data ze starého kódu – obnovit je z nového
+      - name: Obnovit veřejná data webu
+        if: steps.check.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run web.yml --ref main -f data_only=true || echo "::warning::Web se nepodařilo spustit, data se obnoví při další změně."

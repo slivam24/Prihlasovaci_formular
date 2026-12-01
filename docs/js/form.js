@@ -38,6 +38,7 @@
     $('#event-name').textContent = ev.name;
     const meta = [R.formatRange(ev.dateFrom, ev.dateTo), ev.place].filter(Boolean);
     if (ev.deadline) meta.push('přihlášky do ' + R.formatDate(ev.deadline));
+    if (ev.createdByName) meta.push('akci zadal(a) ' + ev.createdByName);
     $('#event-meta').textContent = meta.join(' · ');
     $('#event-intro').textContent = ev.intro || '';
     $('#list-link').href = 'seznam.html?akce=' + encodeURIComponent(ev.slug);
@@ -642,7 +643,8 @@
       <p class="actions">
         <button type="button" class="primary" id="another">${payload.mode === 'team' ? 'Přihlásit další družstva' : 'Přihlásit další hráče'}</button>
         <a class="button" href="seznam.html?akce=${encodeURIComponent(ev.slug)}">Seznam přihlášených</a>
-      </p>`;
+      </p>
+      <p class="muted small">Na seznamu přihlášených se přihláška objeví do několika minut.</p>`;
     done.hidden = false;
     form.hidden = true;
     $('#finder-wrap').hidden = true;
@@ -673,21 +675,76 @@
     applyMode();
   }
 
+  // ---------- aktuální údaje o akci po odmítnutí přihlášky ----------
+  // Formulář se staví ze statických dat webu, která můžou být pár minut stará. Když server přihlášku
+  // odmítne, pošle aktuální údaje o akci a formulář si je hned převezme – vyplněné údaje zůstanou.
+
+  /** Nabídka turnajů, kategorií a doplňujících otázek – při její změně je potřeba formulář sestavit znovu. */
+  function structureOf(e) {
+    const saved = ev;
+    ev = e;
+    try {
+      return JSON.stringify({
+        i: individualTournaments().map((t) => [t.id, R.categoriesOf(t)]),
+        t: teamTournaments().map((t) => t.id),
+        x: e.extras || [],
+      });
+    } finally {
+      ev = saved;
+    }
+  }
+
+  /** Vrací true, když se údaje o akci změnily. */
+  function applyFreshEvent(fresh) {
+    if (!fresh || fresh.slug !== ev.slug || JSON.stringify(fresh) === JSON.stringify(ev)) return false;
+    try {
+      sessionStorage.setItem('fresh-event:' + slug, JSON.stringify({ at: Date.now(), event: fresh }));
+    } catch (e) { /* soukromé okno – nevadí */ }
+    const box = $('#updated');
+    if (structureOf(fresh) !== structureOf(ev)) {
+      box.innerHTML = `Pořadatel mezitím upravil nabídku turnajů nebo doplňující otázky.
+        <button type="button" class="link">Načíst formulář znovu</button> (vyplněné údaje bude potřeba zadat znovu).`;
+      box.querySelector('button').addEventListener('click', () => location.reload());
+    } else {
+      ev = fresh;
+      renderHeader();
+      cards.forEach(updateCard);
+      teamCards.forEach((c) => $('[data-f="tournament"]', c.el).dispatchEvent(new Event('change')));
+      updateBulk();
+      if (updateTotal) updateTotal();
+      box.textContent = R.isClosed(fresh)
+        ? 'Pořadatel mezitím přihlašování na tuto akci uzavřel. Případné dotazy směřujte na pořadatele.'
+        : 'Pořadatel mezitím upravil údaje o akci. Formulář jsme podle nich aktualizovali a vyplněné údaje zůstaly – ' +
+          'zkontrolujte prosím výběr a odešlete přihlášku znovu.';
+    }
+    box.hidden = false;
+    return true;
+  }
+
+  // Stejné ID při opakovaném odeslání (výpadek spojení): server přihlášku nezdvojí.
+  let submissionId = '';
+  const newSubmissionId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID()
+    : Date.now().toString(36) + Math.random().toString(36).slice(2)).replace(/[^A-Za-z0-9_-]/g, '');
+
   async function onSubmit(e) {
     e.preventDefault();
     hideErrors();
     const errors = validate();
     if (errors.length) { showErrors(errors); return; }
     const payload = collect();
+    if (!submissionId) submissionId = newSubmissionId();
+    payload.submissionId = submissionId;
     const btn = $('#submit');
     const label = btn.textContent;
     btn.disabled = true;
     btn.textContent = 'Odesílám…';
     try {
-      const res = await window.Api.post('register', payload);
+      const res = await window.Api.postRetry('register', payload, (n) => { btn.textContent = `Odesílám… (${n + 1}. pokus)`; });
+      submissionId = '';
       showDone(res, payload);
     } catch (err) {
-      showErrors([err.message]);
+      const changed = applyFreshEvent(err.data && err.data.event);
+      showErrors([err.message].concat(changed ? ['Údaje o akci se mezitím změnily – viz upozornění nahoře.'] : []));
     } finally {
       btn.disabled = false;
       btn.textContent = label;
@@ -749,9 +806,27 @@
 
   let pristine = true;
 
+  /** Aktuální údaje o akci, které poslal server při odmítnutí přihlášky (platí 10 minut – web je pak má také). */
+  function freshFromServer() {
+    try {
+      const item = JSON.parse(sessionStorage.getItem('fresh-event:' + slug) || 'null');
+      return item && Date.now() - item.at < 10 * 60 * 1000 ? item.event : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   async function init() {
     if (!slug) { location.replace('./'); return; }
     loadPlayers(); // listina hráčů se stahuje souběžně s akcí
+    // údaje o akci ze statických dat webu – bez čekání na Apps Script
+    const known = freshFromServer() || await window.Api.staticEvent(slug);
+    if (known) {
+      ev = known;
+      start();
+      return;
+    }
+    // akce ve statických datech není (zveřejněná před chvílí, nebo data chybí) – zeptat se Apps Scriptu
     const cached = window.Api.cacheRead('event:' + slug, 7 * 864e5);
     const fresh = window.Api.get('event', { slug }).then((r) => {
       window.Api.cacheWrite('event:' + slug, r.event);
