@@ -122,8 +122,9 @@ function doPost(e) {
   runOneTimeSteps_();
   return respond_(() => {
     const action = String(body.action || '');
-    if (action === 'register') return withLock_(() => register_(body, null));
-    if (action === 'updateApplication') return withLock_(() => updateApplication_(body, null));
+    // zámek si berou samy, jen na zápis do tabulky (e-mail se posílá až po jeho uvolnění)
+    if (action === 'register') return register_(body, null);
+    if (action === 'updateApplication') return updateApplication_(body, null);
     if (action.indexOf('admin.') === 0) {
       const user = authenticate_(body.idToken);
       const handler = ADMIN_ACTIONS[action.slice(6)];
@@ -533,25 +534,30 @@ function cleanDate_(s) {
 // =====================================================================
 
 function register_(body, adminUser) {
-  const ev = adminUser ? loadEventById_(body.eventId) : loadEventBySlug_(body.slug, true);
-  if (adminUser) assertCanEdit_(adminUser, ev);
-  const regs = table_('registrations').rows.filter((r) => r.eventId === ev.id);
-  const result = processRegistration_(body, ev, regs, new Date(),
-    { admin: !!adminUser, adminEmail: adminUser ? adminUser.email : '' });
-  if (!result.ok) throw userError_(result.error);
-  insert_('registrations', result.rows);
-  if (adminUser) {
-    logChanges_(ev, result.applicationId, result.rows.map((r) => ({
-      registrationId: r.id, action: 'přidáno pořadatelem', detail: `${r.surname} ${r.firstName} – ${tourShortById_(ev, r.tournamentId)}`,
-    })), adminUser.email, new Date());
-  }
-  SpreadsheetApp.flush();
+  const { ev, result } = withLock_(() => {
+    const ev = adminUser ? loadEventById_(body.eventId) : loadEventBySlug_(body.slug, true);
+    if (adminUser) assertCanEdit_(adminUser, ev);
+    const regs = table_('registrations').rows.filter((r) => r.eventId === ev.id);
+    const result = processRegistration_(body, ev, regs, new Date(),
+      { admin: !!adminUser, adminEmail: adminUser ? adminUser.email : '' });
+    if (!result.ok) throw userError_(result.error);
+    insert_('registrations', result.rows);
+    if (adminUser) {
+      logChanges_(ev, result.applicationId, result.rows.map((r) => ({
+        registrationId: r.id, action: 'přidáno pořadatelem', detail: `${r.surname} ${r.firstName} – ${tourShortById_(ev, r.tournamentId)}`,
+      })), adminUser.email, new Date());
+    }
+    SpreadsheetApp.flush();
+    return { ev, result };
+  });
+  // e-mail až mimo zámek: odeslání trvá a ostatní přihlášky by zatím čekaly
   const email = String(body.email || '').trim();
   let mailDelayed = false;
   if (!adminUser && email) {
     try {
       mailDelayed = !sendConfirmation_(ev, email, result);
     } catch (err) {
+      mailDelayed = true;
       console.error('Potvrzovací e-mail se nepodařilo připravit', err);
     }
   }
@@ -1272,19 +1278,22 @@ function applyApplicationChanges_(ev, appRows, eventRows, changes, now, opts) {
 }
 
 function updateApplication_(body, adminUser) {
-  const app = findApplication_(body.token);
-  const ev = app.ev;
-  if (adminUser) assertCanEdit_(adminUser, ev);
-  const now = new Date();
-  const eventRows = table_('registrations').rows.filter((r) => r.eventId === ev.id);
-  const res = applyApplicationChanges_(ev, app.rows, eventRows, body.changes || {}, now,
-    { admin: !!adminUser, adminEmail: adminUser ? adminUser.email : '' });
-  if (!res.ok) throw userError_(res.error);
-  res.rows.forEach((r) => update_('registrations', r));
-  insert_('registrations', res.newRows);
-  logChanges_(ev, app.rows[0].applicationId, res.logs, adminUser ? adminUser.email : 'přihlášený (odkaz z e-mailu)', now);
-  SpreadsheetApp.flush();
-  const rows = table_('registrations').rows.filter((r) => r.editToken === app.rows[0].editToken);
+  const { ev, res, now, rows } = withLock_(() => {
+    const app = findApplication_(body.token);
+    const ev = app.ev;
+    if (adminUser) assertCanEdit_(adminUser, ev);
+    const now = new Date();
+    const eventRows = table_('registrations').rows.filter((r) => r.eventId === ev.id);
+    const res = applyApplicationChanges_(ev, app.rows, eventRows, body.changes || {}, now,
+      { admin: !!adminUser, adminEmail: adminUser ? adminUser.email : '' });
+    if (!res.ok) throw userError_(res.error);
+    res.rows.forEach((r) => update_('registrations', r));
+    insert_('registrations', res.newRows);
+    logChanges_(ev, app.rows[0].applicationId, res.logs, adminUser ? adminUser.email : 'přihlášený (odkaz z e-mailu)', now);
+    SpreadsheetApp.flush();
+    const rows = table_('registrations').rows.filter((r) => r.editToken === app.rows[0].editToken);
+    return { ev, res, now, rows };
+  });
   if (!adminUser) {
     try {
       sendChangeEmails_(ev, rows, res.lines);
@@ -1554,7 +1563,7 @@ const ADMIN_ACTIONS = {
   },
 
   updateApplication(body, user) {
-    return withLock_(() => updateApplication_(body, user));
+    return updateApplication_(body, user);
   },
 
   receipts(body, user) {
@@ -1621,7 +1630,7 @@ const ADMIN_ACTIONS = {
   },
 
   addRegistration(body, user) {
-    return withLock_(() => register_(body, user));
+    return register_(body, user);
   },
 
   updateRegistration(body, user) {
@@ -1808,6 +1817,8 @@ function makeId_(now, len) {
 
 const MAIL_QUEUED = 'čeká';
 const MAIL_SENT = 'odesláno';
+const MAIL_FAILED = 'chyba'; // jiná chyba než limit (např. vadná adresa): zkouší se znovu, ale frontu nedrží
+const MAIL_RETRY_DAYS = 3;
 const MAIL_LOW = 20;
 
 function mailProvider_() {
@@ -1858,17 +1869,20 @@ function sendMail_(m) {
 }
 
 function queueMail_(m, err) {
-  insert_('mails', [{
+  // volá se mimo zámek přihlášky, zápis do listu ale zámek potřebuje
+  withLock_(() => insert_('mails', [{
     id: makeId_(new Date(), 8), createdAt: new Date().toISOString(), to: m.to, subject: m.subject, body: m.body,
-    name: m.name || '', replyTo: m.replyTo || '', status: MAIL_QUEUED, sentAt: '',
+    name: m.name || '', replyTo: m.replyTo || '', status: err && err.code !== 'mail_quota' ? MAIL_FAILED : MAIL_QUEUED, sentAt: '',
     error: err ? String(err.message || err).slice(0, 300) : '',
-  }]);
+  }]));
   return false;
 }
 
 /** Odešle čekající e-maily, dokud to limit dovolí. Vrací počet odeslaných. */
 function processMailQueue_() {
-  const queue = table_('mails').rows.filter((r) => r.status === MAIL_QUEUED)
+  const retryFrom = new Date(Date.now() - MAIL_RETRY_DAYS * 864e5).toISOString();
+  const queue = table_('mails').rows
+    .filter((r) => r.status === MAIL_QUEUED || (r.status === MAIL_FAILED && String(r.createdAt) >= retryFrom))
     .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
   let sent = 0;
   for (const r of queue) {
@@ -1878,6 +1892,7 @@ function processMailQueue_() {
       deliverMail_(m);
     } catch (err) {
       r.error = String(err.message || err).slice(0, 300);
+      if (err.code !== 'mail_quota') r.status = MAIL_FAILED;
       update_('mails', r);
       if (err.code === 'mail_quota') break;
       continue;
