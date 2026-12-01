@@ -627,12 +627,16 @@
       what = payload.players.map((e) => `<p class="done-player"><strong>${esc(e.player.name)}</strong><br>
         <span class="small">${e.tournaments.map((id) => esc(tName(id))).join('<br>')}</span></p>`).join('');
     }
+    // částka k úhradě, jak ji ukazoval formulář při odeslání (text sestavený z Extras.bindTotal)
+    const totalEl = $('#extras-total');
+    const total = totalEl && !totalEl.hidden && totalEl.innerHTML.trim() ? `<p class="done-total">${totalEl.innerHTML}</p>` : '';
     const done = $('#done');
     done.innerHTML = `
       <h2>Přihláška byla odeslána ✓</h2>
       ${what}
+      ${total}
       <p class="muted">Číslo přihlášky: <strong>${esc(res.id || '')}</strong>. ${res.mailDelayed ? "" : "Potvrzení jsme poslali na " + esc(payload.email) + "."}</p>
-      ${res.mailDelayed ? '<p class="notice-inline">Potvrzovací e-mail přijde se zpožděním (do 24 hodin) – pořadatel dnes vyčerpal denní limit e-mailů. Přihláška je ale uložená.</p>' : ''}
+      ${res.mailDelayed ? '<p class="notice-inline">Potvrzovací e-mail přijde se zpožděním (nejpozději do 24 hodin). Přihláška je ale uložená.</p>' : ''}
       ${res.editToken ? `<p class="small">Odhlásit se nebo změnit ubytování a další údaje půjde přes odkaz v e-mailu, nebo
         <a href="zmena.html?t=${encodeURIComponent(res.editToken)}">tady</a> (odkaz si můžete uložit).</p>` : ''}
       <p class="actions">

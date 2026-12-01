@@ -212,7 +212,8 @@
       setDB(newDb) {
         db = newDb;
         input.disabled = false;
-        input.placeholder = 'Začněte psát příjmení, např. „novák jan“, nebo ID ČR';
+        // krátce, aby se vešlo i na telefon (dřív se text uřízl uprostřed příkladu)
+        input.placeholder = 'Příjmení a jméno, nebo ID ČR';
       },
       setUnavailable() {
         input.placeholder = 'Seznam hráčů se nepodařilo načíst – zadejte údaje ručně';

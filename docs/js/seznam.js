@@ -18,6 +18,8 @@
   }
 
   const head = '<thead><tr><th></th><th>Jméno</th><th>Ročník</th><th>Klub</th><th>ELO ČR</th><th>FIDE</th></tr></thead>';
+  // na telefonu se řádek tabulky zobrazí jako dva řádky textu (viz .list-table ve style.css)
+  const table = (players) => `<div class="table-wrap"><table class="list-table">${head}<tbody>${players.map(playerRow).join('')}</tbody></table></div>`;
 
   function render(data) {
     const ev = data.event;
@@ -48,15 +50,14 @@
         out.push(`<section class="card" id="${esc(anchor)}"><h2>${esc(R.tournamentLabel(t))}</h2>
           <p class="muted">Přihlášených družstev: ${teams.length}${cap}</p>
           ${teams.map((tm) => `<h3>${esc(tm.team)} <span class="muted small">kapitán: ${esc(tm.captain)}</span></h3>
-            ${tm.players.length ? `<div class="table-wrap"><table>${head}<tbody>${tm.players.map(playerRow).join('')}</tbody></table></div>`
-              : '<p class="muted small">Soupiska bude doplněna.</p>'}`).join('')}
+            ${tm.players.length ? table(tm.players) : '<p class="muted small">Soupiska bude doplněna.</p>'}`).join('')}
         </section>`);
       } else {
         const players = data.tournaments[t.id] || [];
         toc.push(`<a href="#${esc(anchor)}">${esc(t.short || t.name)} (${players.length})</a>`);
         out.push(`<section class="card" id="${esc(anchor)}"><h2>${esc(R.tournamentLabel(t))}</h2>
           <p class="muted">Přihlášených hráčů: ${players.length}${cap}</p>
-          ${players.length ? `<div class="table-wrap"><table>${head}<tbody>${players.map(playerRow).join('')}</tbody></table></div>` : ''}
+          ${players.length ? table(players) : ''}
         </section>`);
       }
     });
@@ -65,7 +66,8 @@
       $('#toc').hidden = false;
     }
     $('#lists').innerHTML = out.join('');
-    $('#status').textContent = 'Stav k ' + new Date(data.updated).toLocaleString('cs-CZ') + '. Seřazeno podle ratingu.';
+    const at = new Date(data.updated).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    $('#status').textContent = 'Stav k ' + at + '. Seřazeno podle ratingu.';
   }
 
   async function init() {

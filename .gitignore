@@ -1,5 +1,7 @@
 # Generuje se automaticky z LOK (scripts/convert_lok.py) při každém nasazení webu
 docs/data/players.json
+docs/data/events.json
+docs/data/club-events.json
 __pycache__/
 node_modules/
 .clasp.json

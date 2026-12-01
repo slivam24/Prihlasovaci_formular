@@ -50,6 +50,23 @@ jobs:
             curl -fsSL "$PAGES_URL/data/players.json" -o docs/data/players.json
           fi
 
+      # Úvodní stránka a klubová sekce ukážou tento seznam hned při první návštěvě, než odpoví
+      # Apps Script (ten startuje i 5–7 s). Aktuální stav si pak dotáhnou samy. Když stažení
+      # nevyjde, soubor se nevytvoří a stránky jen počkají na Apps Script jako dřív.
+      - name: Uložit seznam akcí pro rychlé první načtení
+        run: |
+          API=$(node -p "require('./docs/config.json').apiUrl || ''")
+          [ -n "$API" ] || exit 0
+          for kind in events club-events; do
+            q="action=events"; [ "$kind" = club-events ] && q="$q&kind=club"
+            if curl -fsSL --max-time 60 "$API?$q" -o "/tmp/$kind.json" \
+              && node -e "const d=JSON.parse(require('fs').readFileSync('/tmp/$kind.json','utf8')); if(!d.ok||!Array.isArray(d.events)) process.exit(1)"; then
+              mv "/tmp/$kind.json" "docs/data/$kind.json"
+            else
+              echo "::warning::Seznam akcí ($kind) se nepodařilo stáhnout, stránky počkají na Apps Script."
+            fi
+          done
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs
