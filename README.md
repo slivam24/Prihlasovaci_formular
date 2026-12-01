@@ -69,6 +69,10 @@ s **našeptáváním z listiny LOK**. Přihlášky jde exportovat **přímo pro 
 - **barvy akcí** podle značení termínového kalendáře (krajské, republikové, mládež, mládež ŠSČR, ostatní) – v přehledech
   i kalendáři, s legendou, která zároveň filtruje; nastavuje se v editoru („Barva v přehledu“).
 
+Při každém nasazení webu (a denně) uloží GitHub Action i seznam akcí z Apps Scriptu do `data/events.json`
+a `data/club-events.json`. Úvodní stránka a klubová sekce je při první návštěvě ukážou hned, aktuální stav
+si pak dotáhnou z Apps Scriptu (ten startuje i 5–7 s).
+
 ```
 elo.miramal.com (LOK + rapid LOK) ──(GitHub Action, denně)──► data/players.json ──► našeptávač
                                                                    │

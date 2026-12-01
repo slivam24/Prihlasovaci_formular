@@ -204,6 +204,22 @@ td:nth-child(4) { white-space: normal; }
 th { font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); border-bottom-width: 2px; }
 tbody tr:hover td { background: var(--row-hover); }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
+/* veřejný seznam na telefonu: hráč na dva řádky (jméno a ročník, pod tím klub a rating), bez posouvání do strany */
+@media (max-width: 560px) {
+  .list-table thead { display: none; }
+  .list-table tr { display: grid; grid-template-columns: 2em minmax(0, 1fr) auto auto; gap: 0 10px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+  .list-table td { display: block; border: 0; padding: 0; white-space: normal; }
+  .list-table td:nth-child(1) { grid-row: 1 / span 2; text-align: left; color: var(--muted); }
+  .list-table td:nth-child(2) { grid-column: 2 / 4; font-weight: 600; }
+  .list-table td:nth-child(3) { grid-column: 4; grid-row: 1; color: var(--muted); }
+  .list-table td:nth-child(4), .list-table td:nth-child(5), .list-table td:nth-child(6) { grid-row: 2; font-size: 0.875rem; color: var(--muted); }
+  .list-table td:nth-child(4) { grid-column: 2; }
+  .list-table td:nth-child(5) { grid-column: 3; }
+  .list-table td:nth-child(6) { grid-column: 4; }
+  .list-table td:nth-child(5):not(:empty)::before { content: 'ELO '; }
+  .list-table td:nth-child(6):not(:empty)::before { content: 'FIDE '; }
+  .list-table tbody tr:hover td { background: none; }
+}
 
 /* úvodní stránka */
 .event-card h2 { margin-bottom: 2px; }
@@ -269,6 +285,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
 .chip[aria-pressed="true"]:hover { background: var(--accent-hover); }
 .chip:disabled { border-color: var(--border); color: var(--muted); background: var(--bg); cursor: not-allowed; }
 .done-player { margin: 8px 0; }
+.done-total { margin: 12px 0; padding: 10px 14px; border-radius: 8px; background: var(--card); border: 1px solid var(--accent); }
 
 /* formulář + panel pro hromadný výběr hráčů */
 .container.form-page { max-width: 760px; }
@@ -328,6 +345,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
 .extra-qty .qty-name { flex: 1; }
 .extra-qty input[type="number"] { width: 80px; text-align: right; }
 .extras-total { padding: 12px 16px; border-radius: 8px; background: var(--accent-soft); border: 1px solid var(--accent); font-size: 1.05rem; }
+/* změna přihlášky: tlačítko Uložit se nemá dotýkat rámečku s částkou */
+.extras-total ~ .actions { margin-top: 16px; }
 .extra-qty .qty-row > .small { min-width: 3.5em; }
 
 /* družstva a soupiska */
@@ -449,9 +468,25 @@ section > .step-title { margin-bottom: 4px; }
 @media (max-width: 760px) {
   .admin-table { min-width: 720px; }
   .admin-bar-inner { gap: 8px 12px; }
+  /* lišta administrace: odkazy v jednom řádku pod názvem, posouvají se jen ony (ne celá stránka) */
+  .admin-bar nav { order: 5; flex: 1 0 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 -16px; padding: 0 16px; }
+  .admin-bar nav a { white-space: nowrap; }
   .container { padding-top: 16px; }
   h1 { font-size: 1.45rem; }
   .card { padding: 16px; }
+  /* seznam akcí v administraci: na telefonu karty místo tabulky (stav je vidět bez posouvání) */
+  .admin-table.events-table { min-width: 0; }
+  .events-table thead { display: none; }
+  .events-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .events-table tr:last-child { border-bottom: 0; }
+  .events-table td { display: block; border: 0; padding: 0; }
+  .events-table td:nth-child(1) { grid-column: 1 / -1; }
+  .events-table td:nth-child(2) { grid-column: 1; }
+  .events-table td:nth-child(3) { grid-column: 2; grid-row: 2; justify-self: end; }
+  .events-table td:nth-child(4) { grid-column: 1; text-align: left; }
+  .events-table td:nth-child(4)::before { content: 'Přihlášek: '; color: var(--muted); }
+  .events-table td:nth-child(5) { grid-column: 1 / -1; white-space: normal; }
+  .events-table tbody tr:hover td { background: none; }
 }
 .table-wrap { -webkit-overflow-scrolling: touch; }
 
@@ -539,8 +574,12 @@ section > .step-title { margin-bottom: 4px; }
 .ev-tours summary:hover { color: var(--accent); }
 .ev-tours ul { margin: 4px 0 2px; padding-left: 18px; }
 .ev-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.ev-links { display: flex; gap: 12px; font-size: 0.875rem; flex-wrap: wrap; justify-content: flex-end; }
+.ev-links { display: flex; gap: 0 14px; font-size: 0.875rem; flex-wrap: wrap; justify-content: flex-end; }
 .ev-links button.link { padding: 0; font-size: inherit; }
+/* veřejné stránky: tlačítka a odkazy dost velké pro prst (aspoň 44 px na výšku) */
+body:not(.admin) .small-btn { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 8px 16px; }
+.ev-links a, .ev-links button.link, .footer a { display: inline-flex; align-items: center; min-height: 44px; }
+.seg button { min-height: 44px; }
 .ev-row.closed .ev-date { background: var(--bg); color: var(--muted); box-shadow: inset 0 0 0 1px var(--border); }
 .closed-list { margin-top: 18px; }
 .closed-list > summary { cursor: pointer; font-weight: 600; color: var(--muted); margin-bottom: 8px; }

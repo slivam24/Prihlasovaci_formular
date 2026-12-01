@@ -307,7 +307,7 @@
         </div>
       </div>
       ${systemNotice(data.system)}
-      ${club ? (clubEvents.length ? clubListHtml(clubEvents) : '<div class="card"><p>Klubová sekce zatím nemá žádné akce.</p></div>') : mainEvents.length ? `<div class="card table-wrap"><table class="admin-table">
+      ${club ? (clubEvents.length ? clubListHtml(clubEvents) : '<div class="card"><p>Klubová sekce zatím nemá žádné akce.</p></div>') : mainEvents.length ? `<div class="card table-wrap"><table class="admin-table events-table">
         <thead><tr><th>Akce</th><th>Termín</th><th>Stav</th><th>Přihlášek</th><th></th></tr></thead>
         <tbody>${rows}</tbody></table></div>`
         : '<div class="card"><p>Zatím tu nejsou žádné akce. Začněte tlačítkem „Nová akce“.</p></div>'}`;
