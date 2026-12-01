@@ -55,6 +55,31 @@ test('dokud fronta není prázdná, nový e-mail se zařadí za ni', () => {
   assert.deepEqual(gas.mails.map((m) => m.to), ['h1@x.cz', 'h2@x.cz']);
 });
 
+test('vadná adresa nezdrží e-maily ostatním', () => {
+  const { gas, reg } = setup();
+  const send = gas.ctx.MailApp.sendEmail;
+  gas.ctx.MailApp.sendEmail = (o) => { if (o.to === 'novak@seznam..cz') throw new Error('Invalid email: novak@seznam..cz'); send(o); };
+  assert.equal(reg(1, 'novak@seznam..cz').mailDelayed, true);
+  assert.equal(reg(2).mailDelayed, false, 'další e-mail odejde hned');
+  assert.equal(gas.run('processMailQueue_()'), 0, 'vadná adresa se zkusí znovu, ale neprojde');
+  assert.equal(reg(3).mailDelayed, false, 'ani po pokusu ze spouštěče nedrží frontu');
+  assert.deepEqual(gas.mails.map((m) => m.to), ['h2@x.cz', 'h3@x.cz']);
+});
+
+test('e-mail se posílá až po uvolnění zámku', () => {
+  const { gas, reg } = setup();
+  let held = false;
+  gas.ctx.LockService.getScriptLock = () => ({
+    tryLock: () => { assert.equal(held, false, 'zámek se nevnořuje'); held = true; return true; },
+    releaseLock: () => { held = false; },
+  });
+  const send = gas.ctx.MailApp.sendEmail;
+  const lockedWhileSending = [];
+  gas.ctx.MailApp.sendEmail = (o) => { lockedWhileSending.push(held); send(o); };
+  assert.equal(reg(1).mailDelayed, false);
+  assert.deepEqual(lockedWhileSending, [false]);
+});
+
 test('Brevo místo Gmailu, když je nastavený klíč', () => {
   const { gas, reg } = setup({ props: { BREVO_API_KEY: 'k', BREVO_SENDER: 'prihlasky@klub.cz' } });
   const sent = [];
@@ -73,7 +98,9 @@ test('rotace záloh: posledních 14 a jedna za měsíc', () => {
   const { gas } = setup();
   const names = [];
   for (let d = new Date(2026, 0, 1); d <= new Date(2026, 10, 21); d.setDate(d.getDate() + 1)) {
-    names.push(`Přihlášky – záloha ${d.toISOString().slice(0, 10)} 03-00`);
+    // místní datum, ne toISOString(): v časovém pásmu východně od UTC by vyšel předchozí den
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    names.push(`Přihlášky – záloha ${day} 03-00`);
   }
   names.push('jiný soubor');
   const del = gas.run(`backupsToDelete_(${JSON.stringify(names)}, new Date(2026, 10, 21), 14, 12)`);
