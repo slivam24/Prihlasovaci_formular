@@ -107,7 +107,7 @@ hráč / pořadatel ──► web na GitHub Pages ◄─────────
 | Cesta | Co to je |
 |---|---|
 | `docs/` | web (GitHub Pages): `index.html`, `prihlaska.html`, `seznam.html`, `admin.html`, `o-aplikaci.html` (návod a seznam změn) |
-| `docs/config.json` | adresa backendu (`apiUrl`), Google Client ID, věkové kategorie pro export |
+| `docs/config.json` | adresa backendu (`apiUrl`), Google Client ID, věkové kategorie pro export, `testBanner` – pruh nahoře na všech stránkách (např. „Testovací provoz“; smazáním řádku zmizí) |
 | `docs/js/` | `players.js` (našeptávač), `picker.js` (výběr hráče), `rules.js` (pravidla turnajů), `sm.js` (export SM), `admin.js` … |
 | `apps-script/Code.gs` | backend: API, databáze nad Google Sheetem, e-maily, ověření přihlášení |
 | `scripts/convert_lok.py` | převod `lok_sm_cz.xls` → `docs/data/players.json` |

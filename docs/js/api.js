@@ -148,5 +148,24 @@
     } catch (e) { /* plné úložiště / soukromé okno – nevadí */ }
   }
 
+  // Pruh nahoře na každé stránce (např. „Testovací provoz“) – text v config.json → testBanner,
+  // prázdný nebo chybějící = bez pruhu.
+  function showBanner() {
+    loadConfig().then((cfg) => {
+      const text = String(cfg.testBanner || '').trim();
+      if (!text || document.getElementById('test-banner')) return;
+      const el = document.createElement('div');
+      el.id = 'test-banner';
+      el.className = 'test-banner';
+      el.setAttribute('role', 'note');
+      el.textContent = text;
+      document.body.insertBefore(el, document.body.firstChild);
+    }).catch(() => {});
+  }
+  if (global.document) {
+    if (document.body) showBanner();
+    else document.addEventListener('DOMContentLoaded', showBanner);
+  }
+
   global.Api = { loadConfig, get, post, postRetry, param, cacheRead, cacheWrite, staticJson, staticEvents, staticEvent, loadEvent };
 })(window);

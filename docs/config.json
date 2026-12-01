@@ -1,5 +1,6 @@
 {
   "siteName": "Přihlášky na šachové turnaje",
+  "testBanner": "Testovací provoz – můžete vyzkoušet vše.",
   "apiUrl": "https://script.google.com/macros/s/AKfycbwsAFCI0h_YJWMZ_2YJmDHbHk5EN55m-409wryhjA6I9NaIoHtFjmEZRCepph_snGgxpw/exec",
   "googleClientId": "967727003047-8t8mdsk87rfpdk6k6q9n0n47kc56o752.apps.googleusercontent.com",
   "ageCategories": [

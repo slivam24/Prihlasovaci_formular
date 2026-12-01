@@ -254,6 +254,8 @@ button.danger, .link.danger { color: var(--danger); }
 .status { display: inline-block; font-size: 0.82rem; font-weight: 700; padding: 1px 10px; border-radius: 999px; background: var(--bg); color: var(--muted); box-shadow: inset 0 0 0 1px var(--border); white-space: nowrap; }
 .status-otevreno { background: var(--ok-soft); color: var(--ok); box-shadow: inset 0 0 0 1px var(--ok); }
 .status-koncept { background: var(--warn-soft); color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+.test-banner { background: var(--warn-soft); color: var(--warn); border-bottom: 1px solid var(--warn);
+  padding: 6px 16px; text-align: center; font-weight: 600; font-size: 0.9375rem; }
 .toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 50; max-width: calc(100% - 32px);
   background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); }
 .toast[hidden] { display: none; }
