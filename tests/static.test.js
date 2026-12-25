@@ -130,6 +130,18 @@ test('bez tokenu se GitHub nevolá; chybný token se ukáže hlavnímu správci'
   assert.match(st.error, /Bad credentials/);
 });
 
+test('denní úloha sestaví web i s listinou LOK, bez tokenu nic nespouští', () => {
+  const { gas, dispatches } = setup({ props: { GITHUB_TOKEN: 'ghp_test' } });
+  gas.run('dailyJobs()');
+  assert.equal(dispatches(), 1);
+  const call = gas.fetches.find((f) => DISPATCH.test(f.url));
+  assert.deepEqual(JSON.parse(call.params.payload), { ref: 'main', inputs: { data_only: 'false' } });
+
+  const plain = setup();
+  plain.gas.run('dailyJobs()');
+  assert.equal(plain.dispatches(), 0);
+});
+
 test('hodinová kontrola: sestaví web, jen když neodpovídá aktuálním datům', () => {
   const { gas, admin, state, dispatches } = setup({ props: { GITHUB_TOKEN: 'ghp_test' } });
   makeEvent(admin);

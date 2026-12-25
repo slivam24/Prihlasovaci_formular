@@ -1,0 +1,32 @@
+# Pojistka denní aktualizace: když je listina LOK na webu starší než 20 hodin, spustí workflow Web.
+# Běžně web denně obnovuje Apps Script (dailyJobs v Code.gs); tohle pomůže, když úloha neběží nebo vypršel GitHub token.
+# Časový plán je schválně mimo web.yml: GitHub ve veřejném repozitáři po 60 dnech bez aktivity vypne celé workflow,
+# které má `schedule`, a vypnuté workflow nejde spustit ani po nové přihlášce. Vypnout se tak může jen tahle pojistka.
+name: Denní pojistka
+
+on:
+  schedule:
+    - cron: "17 5 * * *" # každý den v 5:17 UTC, po nočních úlohách Apps Scriptu
+  workflow_dispatch:
+
+permissions:
+  actions: write # spuštění workflow Web
+
+jobs:
+  kontrola:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Spustit Web, když je listina LOK stará
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          URL="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/data/players.json"
+          # čas převodu je na začátku souboru; když se nenačte, bere se listina jako stará
+          CAS=$(curl -fsS --max-time 60 -r 0-60 "$URL" | grep -oP '"generated":"\K[^"]+' || true)
+          STARI=$(( ($(date +%s) - $(date -d "${CAS:-1970-01-01}" +%s)) / 3600 ))
+          echo "Listina LOK na webu: ${CAS:-nenačtena}, stáří $STARI h"
+          if [ "$STARI" -ge 20 ]; then
+            echo "::warning::Listina LOK na webu je stará, spouští se workflow Web. Zkontrolujte v administraci GitHub token a automatické úlohy."
+            gh workflow run web.yml --ref main
+          fi

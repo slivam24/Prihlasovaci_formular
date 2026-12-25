@@ -113,7 +113,8 @@ hráč / pořadatel ──► web na GitHub Pages ◄─────────
 | `apps-script/Code.gs` | backend: API, databáze nad Google Sheetem, e-maily, ověření přihlášení |
 | `scripts/convert_lok.py` | převod `lok_sm_cz.xls` → `docs/data/players.json` |
 | `scripts/static-data.js` | stažení veřejných dat z Apps Scriptu → `docs/data/events.json`, `docs/data/lists/…` |
-| `.github/workflows/web.yml` | testy, stažení LOK a veřejných dat, nasazení webu (při změně v `main`, každý den a po změně dat) |
+| `.github/workflows/web.yml` | testy, stažení LOK a veřejných dat, nasazení webu (při změně v `main`, každý den a po změně dat – denně a po změně ho spouští Apps Script) |
+| `.github/workflows/denni-pojistka.yml` | když je listina LOK na webu starší než 20 hodin, spustí workflow Web (kdyby Apps Script neběžel nebo vypršel token). GitHub ji po 60 dnech bez aktivity v repozitáři může vypnout, denní aktualizace přes Apps Script běží dál |
 | `tests/` | testy + simulace Google služeb (`gas-mock.js`) + vývojový server |
 | `package.json`, `tsconfig.json`, `types/`, `scripts/typecheck.js` | jen pro vývoj: kontrola typů TypeScriptem (web i Apps Script zůstávají obyčejný JavaScript, nic se nesestavuje) |
 
@@ -176,8 +177,9 @@ ID nasazení se bere z `apiUrl` v `docs/config.json`. Přihlašovací údaje cla
 Apps Script projektům účtu – uchovávejte je jen v GitHub Secrets.
 
 ### 5. Aktualizace webu po každé změně (GitHub token)
-Bez tokenu se veřejná data na webu obnovují jen jednou denně a při nasazení nového kódu. S tokenem do 2 minut
-po každé změně akce nebo přihlášce.
+Bez tokenu se veřejná data na webu obnovují jen jednou denně a při nasazení nového kódu – a po 60 dnech bez aktivity
+v repozitáři GitHub vypne i tuhle denní obnovu. S tokenem se web obnoví do 2 minut po každé změně akce nebo přihlášce
+a jednou denně i s listinou LOK, bez časového omezení.
 
 1. GitHub → vpravo nahoře profil → **Settings → Developer settings → Personal access tokens → Fine-grained tokens →
    Generate new token**.

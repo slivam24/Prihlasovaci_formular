@@ -9,8 +9,8 @@ name: Web a listina LOK
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: "17 3 * * *" # každý den ve 3:17 UTC
+  # bez `schedule` – GitHub by po 60 dnech bez aktivity vypnul celé workflow; denně ho spouští Apps Script
+  # (dailyJobs v Code.gs), pojistkou je denni-pojistka.yml
   workflow_dispatch:
     inputs:
       data_only:

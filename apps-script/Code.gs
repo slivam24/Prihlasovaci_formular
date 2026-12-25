@@ -1994,8 +1994,8 @@ function systemStatus_(user) {
 // Veřejná data (akce, turnaje, seznamy přihlášených) se při sestavení webu stáhnou z ?action=snapshot
 // a uloží do webu jako soubory – stránky se pak načítají hned a Apps Script se volá jen pro přihlášku,
 // změny přihlášky a administraci. Po změně veřejných dat skript spustí sestavení webu (workflow web.yml)
-// přes GitHub API; web je aktuální zhruba do 2 minut. Bez GITHUB_TOKEN se web obnovuje jen jednou denně
-// a při nasazení nového kódu.
+// přes GitHub API; web je aktuální zhruba do 2 minut. Jednou denně se sestaví celý včetně listiny LOK
+// (dailyJobs). Bez GITHUB_TOKEN se web obnovuje jen jednou denně (denni-pojistka.yml) a při nasazení nového kódu.
 
 const PUBLISH_CHANGED_ = 'PUBLISH_CHANGED_AT'; // poslední změna veřejných dat (ms)
 const PUBLISH_DISPATCHED_ = 'PUBLISH_DISPATCHED_AT'; // kdy se naposledy spustilo sestavení webu (ms)
@@ -2054,8 +2054,8 @@ function requestPublish_() {
   return dispatchPublish_(props, now);
 }
 
-/** Spustí workflow web.yml (jen obnova dat, bez stahování listiny LOK). */
-function dispatchPublish_(props, now) {
+/** Spustí workflow web.yml: jen obnova dat, s `full` i stažení listiny LOK. */
+function dispatchPublish_(props, now, full) {
   const token = props.getProperty('GITHUB_TOKEN');
   if (!token) return false;
   const repo = props.getProperty('GITHUB_REPO') || DEFAULT_GITHUB_REPO_;
@@ -2063,7 +2063,7 @@ function dispatchPublish_(props, now) {
     method: 'post',
     contentType: 'application/json',
     headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
-    payload: JSON.stringify({ ref: 'main', inputs: { data_only: 'true' } }),
+    payload: JSON.stringify({ ref: 'main', inputs: { data_only: String(!full) } }),
     muteHttpExceptions: true,
   });
   const code = res.getResponseCode();
@@ -2140,6 +2140,7 @@ function dailyJobs() {
   try { backupSpreadsheet_(false); } catch (e) { console.error('Záloha selhala', e); }
   try { anonymizeOldApplications_(new Date()); } catch (e) { console.error('Anonymizace selhala', e); }
   processMailQueue_();
+  try { dispatchPublish_(PropertiesService.getScriptProperties(), Date.now(), true); } catch (e) { console.error('Denní aktualizace webu selhala', e); }
 }
 
 function jobsInstalled_() {
