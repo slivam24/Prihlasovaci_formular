@@ -921,9 +921,10 @@ function tournamentClosed_(t, now) {
   return false;
 }
 
+/** Uzavřená akce: po uzávěrce (do konce dne), bez uzávěrky od dne začátku. Klubové akce bez uzávěrky řídí jejich turnaje. */
 function isClosed_(ev, now) {
   if (ev.status !== 'otevreno') return true;
-  if (!ev.deadline) return false;
+  if (!ev.deadline) return ev.kind !== 'club' && !!ev.dateFrom && now >= new Date(ev.dateFrom + 'T00:00:00');
   const end = new Date(ev.deadline + 'T23:59:59');
   return !isNaN(end.getTime()) && now > end;
 }
