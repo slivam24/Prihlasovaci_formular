@@ -13,10 +13,11 @@
     return y || new Date().getFullYear();
   }
 
+  /** Uzavřená akce: po uzávěrce (do konce dne), bez uzávěrky od dne začátku. Klubové akce bez uzávěrky řídí jejich turnaje. */
   function isClosed(event, now) {
     if (!event) return true;
     if (event.status && event.status !== 'otevreno') return true;
-    if (!event.deadline) return false;
+    if (!event.deadline) return event.kind !== 'club' && !!event.dateFrom && (now || new Date()) >= new Date(event.dateFrom + 'T00:00:00');
     const end = new Date(String(event.deadline).includes('T') ? event.deadline : event.deadline + 'T23:59:59');
     return !isNaN(end.getTime()) && (now || new Date()) > end;
   }

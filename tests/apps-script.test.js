@@ -95,6 +95,11 @@ test('uzavřená akce a uzávěrka', () => {
     assert.match(run('processRegistration_(data, ev, [], now, {})', { data, ev, now }).error, /uzavřeno/);
   }
   assert.equal(run('processRegistration_(data, ev, [], now, {})', { data, ev: { ...event, deadline: '2026-04-10' }, now }).ok, true);
+  // bez uzávěrky se akce zavře dnem začátku, klubovou akci řídí její turnaje
+  const closed = (ev, at) => run('isClosed_(ev, now)', { ev: { ...event, deadline: '', dateFrom: '2026-05-09', ...ev }, now: new Date(at) });
+  assert.equal(closed({}, '2026-05-08T23:59:00'), false);
+  assert.equal(closed({}, '2026-05-09T00:00:00'), true);
+  assert.equal(closed({ kind: 'club' }, '2026-05-10T00:00:00'), false);
 });
 
 test('duplicita a kapacita; zrušená přihláška se nepočítá', () => {

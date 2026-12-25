@@ -230,7 +230,7 @@
             <label>Začátek <span class="req">*</span><input type="date" name="dateFrom" value="${esc(ev.dateFrom || '')}"></label>
             <label>Konec<input type="date" name="dateTo" value="${esc(ev.dateTo || '')}"></label>
             <label>Uzávěrka přihlášek<input type="date" name="deadline" value="${esc(ev.deadline || '')}">
-              <span class="hint">Po tomto dni se formulář zavře.</span></label>
+              <span class="hint">Po tomto dni se formulář zavře; prázdné = do začátku akce.</span></label>
             <label>Adresa (v odkazu)<input name="slug" value="${esc(ev.slug || '')}" placeholder="vytvoří se z názvu">
               <span class="hint">prihlaska.html?akce=<b>…</b></span></label>
             <label class="wide">Odkaz na propozice<input name="infoUrl" type="url" value="${esc(ev.infoUrl || '')}" placeholder="https://"></label>

@@ -125,9 +125,11 @@ test('vrácení odhlášky hlídá kapacitu a uzavření', () => {
 });
 
 test('změny online končí dnem před začátkem akce', () => {
-  const { gas, ev } = setup({ dateFrom: '2020-01-01', deadline: '' });
-  // akce v minulosti: přihlásit nejde (začala), přihláška vznikne jen přes pořadatele
-  assert.equal(registerGroup(gas, ev).ok, true, 'uzávěrka není, status otevřeno');
+  const past = setup({ dateFrom: '2020-01-01', deadline: '' });
+  assert.match(registerGroup(past.gas, past.ev).error, /uzavřeno/, 'bez uzávěrky se po začátku přihlásit nejde');
+  // uzávěrka až po začátku: přihlásit jde, měnit přihlášku online už ne
+  const { gas, ev } = setup({ dateFrom: '2020-01-01', deadline: '2099-01-01' });
+  assert.equal(registerGroup(gas, ev).ok, true);
   const token = gas.sheets['Přihlášky'].data[1][gas.sheets['Přihlášky'].data[0].indexOf('editToken')];
   const view = gas.get({ action: 'application', token });
   assert.equal(view.canEdit, false);

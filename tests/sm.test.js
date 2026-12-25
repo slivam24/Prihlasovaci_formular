@@ -69,6 +69,10 @@ test('pravidla turnajů', () => {
   assert.equal(R.isClosed({ status: 'otevreno', deadline: '2026-05-02' }, new Date('2026-05-02T20:00:00')), false);
   assert.equal(R.isClosed({ status: 'otevreno', deadline: '2026-05-02' }, new Date('2026-05-03T00:01:00')), true);
   assert.equal(R.isClosed({ status: 'koncept' }), true);
+  const bezUzaverky = { status: 'otevreno', kind: 'event', dateFrom: '2026-05-09', deadline: '' };
+  assert.equal(R.isClosed(bezUzaverky, new Date('2026-05-08T23:59:00')), false);
+  assert.equal(R.isClosed(bezUzaverky, new Date('2026-05-09T00:00:00')), true);
+  assert.equal(R.isClosed({ ...bezUzaverky, kind: 'club' }, new Date('2026-05-10T00:00:00')), false, 'klubovou akci řídí turnaje');
   assert.equal(R.formatRange('2026-05-08', '2026-05-10'), '8.–10. 5. 2026');
   assert.equal(R.eventYear({ dateFrom: '2027-01-01' }), 2027);
 });
