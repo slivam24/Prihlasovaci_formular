@@ -74,10 +74,13 @@ jobs:
           PAGES_URL: ${{ steps.pages.outputs.base_url }}
         run: |
           pip install xlrd==2.0.1
-          if ! python scripts/convert_lok.py --download docs/data/players.json; then
-            echo "::warning::Listinu LOK se nepodařilo stáhnout, použije se poslední nasazená verze."
-            curl -fsSL "$PAGES_URL/data/players.json" -o docs/data/players.json
-          fi
+          mkdir -p docs/data # složka není v gitu, bez ní by záložní curl neměl kam zapsat
+          for pokus in 1 2 3; do
+            if python scripts/convert_lok.py --download docs/data/players.json; then exit 0; fi
+            sleep 20
+          done
+          echo "::warning::Listinu LOK se nepodařilo stáhnout, použije se poslední nasazená verze."
+          curl -fsSL "$PAGES_URL/data/players.json" -o docs/data/players.json
 
       # Akce, turnaje a veřejné seznamy přihlášených jako statické soubory – stránky je načtou hned,
       # Apps Script se volá jen při odeslání přihlášky, změnách a v administraci.
