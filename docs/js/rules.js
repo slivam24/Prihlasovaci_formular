@@ -67,6 +67,30 @@
     return norm(a.surname + ' ' + a.firstName) === norm(b.surname + ' ' + b.firstName) && a.year === b.year;
   }
 
+  /**
+   * Porovná přihlášené z LOK s aktuální listinou (údaje v přihlášce posílá prohlížeč hráče, server je neověří).
+   * byId = Map ID ČR → hráč. Vrací { changes: [{ r, t, rn, rf, title, year, sex, texts }], missing, mismatched };
+   * mismatched = pod ID je v listině jiné jméno, údaje se nepřebírají.
+   */
+  function lokDiff(tournaments, registrations, byId) {
+    const out = { changes: [], missing: [], mismatched: [] };
+    registrations.forEach((r) => {
+      if (!r.surname || r.status === 'zrušeno' || r.inLok !== 'ANO' || !r.idCr) return;
+      const t = tournaments.find((x) => x.id === r.tournamentId);
+      if (!t) return;
+      const p = byId.get(Number(r.idCr));
+      if (!p) { out.missing.push(r); return; }
+      if (norm(p.surname + ' ' + p.firstName) !== norm(r.surname + ' ' + r.firstName)) { out.mismatched.push(r); return; }
+      const q = rated(t, p);
+      const c = { r, t, rn: q.rn || 0, rf: q.rf || 0, title: p.title || '', year: p.year || Number(r.year) || 0, sex: p.sex === 'F' ? 'F' : '', texts: [] };
+      if (String(r.title || '') !== c.title) c.texts.push(`titul ${r.title || '—'} → ${c.title || '—'}`);
+      if ((Number(r.year) || 0) !== c.year) c.texts.push(`ročník ${r.year || '—'} → ${c.year}`);
+      if ((r.sex === 'F' ? 'F' : '') !== c.sex) c.texts.push('pohlaví → ' + (c.sex ? 'žena' : 'muž'));
+      if ((Number(r.rn) || 0) !== c.rn || (Number(r.rf) || 0) !== c.rf || c.texts.length) out.changes.push(c);
+    });
+    return out;
+  }
+
   function tournamentLabel(t) {
     // turnaj s vlastním datem (klubová sekce): „8. 5. 2027 – Grand Prix…“, jinak „sobota – …“
     if (t.dateFrom) return formatRange(t.dateFrom, t.dateTo) + ' – ' + t.name;
@@ -279,7 +303,7 @@
     FEE_RULE_TYPES, feeRuleText, feeRuleMatches, entryFee,
     plural, teamSize,
     formatMoney, optionPrice, extraPrice, extraText, extrasTotal,
-    norm, eventYear, isClosed, ruleText, eligibility, ratingWarning, samePlayer,
+    norm, eventYear, isClosed, ruleText, eligibility, ratingWarning, samePlayer, lokDiff,
     tournamentLabel, tournamentClosed, tournamentPast, byDate, EVENT_KINDS, SIGNUP_LABELS, signupState,
     categoriesOf, categoryLabel, bestCategory, categoryCheck, GROUP_LABELS, eventState, STATUS_LABELS, formatDate, formatRange,
   };

@@ -145,3 +145,94 @@ test('po získání zámku se data načtou znovu a zápisy se provedou před uvo
   assert.deepEqual(sheet.data.slice(1).map((r) => r[col]), ['B', 'C']);
   assert.deepEqual(steps, ['flush', 'release']);
 });
+
+test('obnovení družstva: hráč mezitím hraje jinde, nebo je po uzávěrce soutěže', () => {
+  const { gas, admin, ev } = setup({ tournaments: [{ name: 'D', type: 'team', boards: 1 }] });
+  const t = ev.tournaments[0].id;
+  const player = { registered: true, id: 1, surname: 'Novák', firstName: 'Jan', year: 2000, club: 'K' };
+  const regTeam = (name) => gas.post({ action: 'register', slug: ev.slug, mode: 'team', email: name + '@x.cz', teams: [{ tournamentId: t, name, captain: 'c', players: [player] }] });
+  const change = (token, changes) => gas.post({ action: 'updateApplication', token, changes });
+  const a = regTeam('T1');
+  const key = gas.get({ action: 'application', token: a.editToken }).application.teams[0].key;
+  assert.equal(change(a.editToken, { cancelTeams: [key] }).ok, true);
+  const b = regTeam('T2');
+  assert.match(change(a.editToken, { restoreTeams: [key] }).error, /už hraje za družstvo „T2“/);
+  const rows = admin('event', { id: ev.id }).registrations;
+  assert.match(admin('updateRegistration', { id: rows.find((r) => r.team === 'T1' && r.surname).id, changes: { status: '' } }).error, /už v turnaji/);
+  const key2 = gas.get({ action: 'application', token: b.editToken }).application.teams[0].key;
+  assert.equal(change(b.editToken, { cancelTeams: [key2] }).ok, true);
+  admin('setTournamentSignup', { eventId: ev.id, tournamentId: t, signup: 'none' });
+  assert.match(change(a.editToken, { restoreTeams: [key] }).error, /uzavřené/);
+  admin('setTournamentSignup', { eventId: ev.id, tournamentId: t, signup: 'open' });
+  assert.equal(change(a.editToken, { restoreTeams: [key] }).ok, true, 'jinak vrátit jde');
+});
+
+test('pořadatel nemůže obnovením ani přesunem zdvojit hráče', () => {
+  const { admin, ev, reg } = setup();
+  const update = (id, changes) => admin('updateRegistration', { id, changes });
+  const rows = () => admin('event', { id: ev.id }).registrations;
+  reg(1);
+  const first = rows()[0].id;
+  update(first, { status: 'zrušeno' });
+  reg(1);
+  assert.match(update(first, { status: '' }).error, /už v turnaji „A“ je/);
+  reg(1, { tournaments: [ev.tournaments[1].id] });
+  const inB = rows().find((r) => r.tournamentId === ev.tournaments[1].id).id;
+  assert.equal(update(inB, { tournamentId: ev.tournaments[0].id }).ok, false);
+  assert.equal(update(inB, { orgNote: 'x' }).ok, true, 'běžná úprava projde');
+});
+
+test('texty se v tabulce nepřevádějí na čísla, data ani vzorce', () => {
+  const { gas, admin, ev } = setup({ tournaments: [{ name: 'D', type: 'team', boards: 1 }] });
+  const names = ['1/2', '007', 'TRUE', '=1+1', "'Rychlíci"];
+  names.forEach((name) => assert.equal(gas.post({ action: 'register', slug: ev.slug, mode: 'team', email: 'a@x.cz',
+    teams: [{ tournamentId: ev.tournaments[0].id, name, captain: '12', rosterLater: true }] }).ok, true));
+  assert.deepEqual(admin('event', { id: ev.id }).registrations.map((r) => r.team), names);
+});
+
+test('nedoručené e-maily jsou vidět v administraci', () => {
+  const { gas, admin } = setup();
+  gas.run(`insert_('mails', [
+    { id: 'E', createdAt: new Date(Date.now() - 5 * 864e5).toISOString(), to: 'x', status: MAIL_FAILED },
+    { id: 'S', createdAt: new Date(Date.now() - 30 * 864e5).toISOString(), to: 'x', status: MAIL_FAILED }])`);
+  assert.equal(admin('events', {}).system.mail.failed, 1, 'jen za posledních 14 dní');
+});
+
+test('frontu e-mailů odesílá najednou jen jedna úloha', () => {
+  const { gas } = setup();
+  gas.run("insert_('mails', [{ id: 'Q', createdAt: new Date().toISOString(), to: 'a@x.cz', subject: 's', body: 'b', status: MAIL_QUEUED }])");
+  const send = gas.ctx.MailApp.sendEmail;
+  let inner = null;
+  gas.ctx.MailApp.sendEmail = (m) => { if (inner === null) { inner = -1; inner = gas.run('processMailQueue_()'); } send(m); };
+  assert.equal(gas.run('processMailQueue_()'), 1);
+  assert.equal(inner, 0, 'souběžná úloha nic neposlala');
+  assert.equal(gas.mails.length, 1);
+  gas.run("insert_('mails', [{ id: 'R', createdAt: new Date().toISOString(), to: 'b@x.cz', subject: 's', body: 'b', status: MAIL_QUEUED }])");
+  assert.equal(gas.run('processMailQueue_()'), 1, 'fronta se po dokončení uvolní');
+});
+
+test('přepočet podle listiny: titul, ročník, pohlaví, jiné jméno pod ID; jeden zápis', () => {
+  const R = require('../docs/js/rules.js');
+  const { gas, admin, ev } = setup();
+  const reg = (id, more) => assert.equal(gas.post({ action: 'register', slug: ev.slug, mode: 'individual', email: id + '@x.cz', tournaments: [ev.tournaments[0].id],
+    player: Object.assign({ registered: true, id, surname: 'Hráč' + id, firstName: 'Jan', year: 2000, club: 'K', rn: 1500, title: 'GM' }, more) }).ok, true);
+  [1, 2, 3, 4].forEach((id) => reg(id));
+  const lok = (id, more) => [id, Object.assign({ id, surname: 'Hráč' + id, firstName: 'Jan', year: 1990, sex: 'F', rn: 1500, rf: 0, title: '' }, more)];
+  const byId = new Map([lok(1), lok(2, { rn: 1600 }), lok(3, { surname: 'Velmistr' })]);
+  const diff = () => R.lokDiff(ev.tournaments, admin('event', { id: ev.id }).registrations, byId);
+  const d = diff();
+  assert.deepEqual(d.changes.map((c) => c.r.surname), ['Hráč1', 'Hráč2']);
+  assert.deepEqual(d.changes[0].texts, ['titul GM → —', 'ročník 2000 → 1990', 'pohlaví → žena']);
+  assert.deepEqual(d.mismatched.map((r) => r.surname), ['Hráč3']);
+  assert.deepEqual(d.missing.map((r) => r.surname), ['Hráč4']);
+  const sheet = gas.sheets[gas.run('SHEETS.registrations.name')];
+  const getRange = sheet.getRange.bind(sheet);
+  let writes = 0;
+  sheet.getRange = (...a) => { const r = getRange(...a); const set = r.setValues.bind(r); r.setValues = (v) => { writes++; return set(v); }; return r; };
+  const updates = d.changes.map((c) => ({ id: c.r.id, rn: c.rn, rf: c.rf, title: c.title, year: c.year, sex: c.sex }));
+  assert.equal(admin('updateRatings', { eventId: ev.id, updates }).changed, 2);
+  assert.equal(writes, 1, 'sousední řádky jedním zápisem');
+  assert.equal(diff().changes.length, 0);
+  const r = admin('event', { id: ev.id }).registrations.map((x) => [x.surname, x.rn, x.title, x.year, x.sex]);
+  assert.deepEqual(r.slice(0, 3), [['Hráč1', 1500, '', 1990, 'F'], ['Hráč2', 1600, '', 1990, 'F'], ['Hráč3', 1500, 'GM', 2000, '']]);
+});

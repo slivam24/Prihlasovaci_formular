@@ -208,7 +208,7 @@
       <div class="toolbar">
         <button type="button" class="button primary" id="add-reg">+ Přidat hráče</button>
         <button type="button" class="button" id="export-all">Přihlášky, doplňky a změny (.xlsx)</button>
-        <button type="button" class="button" id="recalc-ratings" title="ELO ČR a FIDE podle aktuální LOK (u rapid turnajů rapid LOK)">Přepočítat rating z LOK</button>
+        <button type="button" class="button" id="recalc-ratings" title="ELO ČR, FIDE, titul, ročník a pohlaví podle aktuální LOK (u rapid turnajů rapid LOK)">Přepočítat rating z LOK</button>
         <label class="check"><input type="checkbox" id="show-cancelled" ${showCancelled ? 'checked' : ''}> zobrazit zrušené</label>
       </div>
 
@@ -585,33 +585,25 @@
     let db;
     try { db = await getPlayerDb(); } catch (e) { alert(e.message); return; }
     const byId = new Map(db.players.map((p) => [p.id, p]));
-    const changes = [];
-    let missing = 0;
-    S.current.registrations.forEach((r) => {
-      if (!r.surname || r.status === 'zrušeno' || r.inLok !== 'ANO' || !r.idCr) return;
-      const t = ev.tournaments.find((x) => x.id === r.tournamentId);
-      const p = byId.get(Number(r.idCr));
-      if (!t) return;
-      if (!p) { missing++; return; }
-      const q = R.rated(t, p);
-      const rn = q.rn || 0;
-      const rf = q.rf || 0;
-      if ((Number(r.rn) || 0) !== rn || (Number(r.rf) || 0) !== rf) changes.push({ r, t, rn, rf });
-    });
+    const { changes, missing, mismatched } = R.lokDiff(ev.tournaments, S.current.registrations, byId);
+    const names = (list) => esc(Array.from(new Set(list.map((r) => `${r.surname} ${r.firstName} (ID ${r.idCr})`))).join(', '));
     const when = db.generated ? new Date(db.generated).toLocaleDateString('cs-CZ') : '';
     const rows = changes.map((c) => `<tr><td>${esc(c.r.surname)} ${esc(c.r.firstName)}</td>
       <td>${esc(c.t.short || c.t.name)}${c.t.rating === 'rapid' ? ' <span class="badge">rapid</span>' : ''}</td>
       <td class="num">${esc(c.r.rn || '—')} → <strong>${c.rn || '—'}</strong></td>
-      <td class="num">${esc(c.r.rf || '—')} → <strong>${c.rf || '—'}</strong></td></tr>`).join('');
+      <td class="num">${esc(c.r.rf || '—')} → <strong>${c.rf || '—'}</strong></td>
+      <td class="small">${esc(c.texts.join(', '))}</td></tr>`).join('');
     openDialog(`<div class="dialog-form">
       <h2>Přepočítat rating z LOK</h2>
       <p class="small muted">Podle listiny ${esc(when)}. U turnajů s ratingem „rapid“ se bere rapid LOK, u ostatních klasická LOK.
+        Zkontroluje se i titul, ročník a pohlaví.
         Týká se jen hráčů z LOK, ručně zadaní hráči zůstanou beze změny. Každá změna se zapíše do záznamu změn.</p>
       ${changes.length ? `<div class="table-wrap issue-list"><table class="admin-table">
-          <thead><tr><th>Hráč</th><th>Turnaj</th><th class="num">ELO ČR</th><th class="num">FIDE</th></tr></thead>
+          <thead><tr><th>Hráč</th><th>Turnaj</th><th class="num">ELO ČR</th><th class="num">FIDE</th><th>Další údaje</th></tr></thead>
           <tbody>${rows}</tbody></table></div>`
-        : '<p><strong>Všichni přihlášení už mají aktuální rating.</strong></p>'}
-      ${missing ? `<p class="small muted">Beze změny zůstává ${R.plural(missing, 'přihláška', 'přihlášky', 'přihlášek')} hráčů, kteří v aktuální listině nejsou.</p>` : ''}
+        : '<p><strong>Údaje přihlášených odpovídají listině.</strong></p>'}
+      ${mismatched.length ? `<p class="notice-inline">Pod uvedeným ID ČR je v listině jiné jméno, zkontrolujte ručně: ${names(mismatched)}.</p>` : ''}
+      ${missing.length ? `<p class="notice-inline">V aktuální listině nejsou, zkontrolujte rating a titul ručně: ${names(missing)}.</p>` : ''}
       <p class="actions">
         ${changes.length ? `<button type="button" class="primary" id="recalc-save">Uložit ${R.plural(changes.length, 'změnu', 'změny', 'změn')}</button>` : ''}
         <button type="button" data-close>${changes.length ? 'Zrušit' : 'Zavřít'}</button>
@@ -623,7 +615,7 @@
         btn.disabled = true;
         btn.textContent = 'Ukládám…';
         try {
-          const res = await call('updateRatings', { eventId: ev.id, updates: changes.map((c) => ({ id: c.r.id, rn: c.rn, rf: c.rf })) });
+          const res = await call('updateRatings', { eventId: ev.id, updates: changes.map((c) => ({ id: c.r.id, rn: c.rn, rf: c.rf, title: c.title, year: c.year, sex: c.sex })) });
           dialog.close();
           delete memo.event[ev.id];
           await viewEvent(ev.id);

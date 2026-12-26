@@ -83,17 +83,10 @@ const YES = 'ANO';
 // Web app
 // =====================================================================
 
-/** Jednorázové kroky (založení / úpravy klubového kalendáře) – po provedení je hlídá vlastnost skriptu. */
-function runOneTimeSteps_() {
-  maybeSeedClubCalendar_();
-  maybeMigrateClubCalendar_();
-  maybeSplitClubCalendar_();
-}
-
 function doGet(e) {
   const p = (e && e.parameter) || {};
   return respond_(() => {
-    runOneTimeSteps_();
+    maybeSeedClubCalendar_();
     // klubové sekce nejsou v přehledu akcí – jsou dostupné jen přes odkaz
     // klubová sekce má vlastní přehled (klub.html, ?kind=club), v hlavním přehledu není
     if (p.action === 'events') {
@@ -122,8 +115,8 @@ function doPost(e) {
   } catch (err) {
     return json_({ ok: false, error: 'Neplatný požadavek.' });
   }
-  runOneTimeSteps_();
-  PUBLIC_DIRTY_.changed = false; // jednorázové kroky výše řeší hodinová kontrola, tady jen změny z požadavku
+  maybeSeedClubCalendar_();
+  PUBLIC_DIRTY_.changed = false; // založení kalendáře výše řeší hodinová kontrola, tady jen změny z požadavku
   const out = respond_(() => {
     const action = String(body.action || '');
     // zámek si berou samy, jen na zápis do tabulky (e-mail se posílá až po jeho uvolnění)
@@ -234,10 +227,8 @@ function toCells_(t, obj) {
   return t.headers.map((h) => {
     const v = obj[h];
     if (v == null) return '';
-    if (typeof v === 'string' && /^[=+\-@]/.test(v)) return "'" + v; // nikdy ne vzorec
-    // data jako text, aby je tabulka nepřeváděla
-    if (DATE_FIELDS.indexOf(h) >= 0 && v) return "'" + v;
-    return v;
+    // text vždy jako text: tabulka by z „1/2“ udělala datum, z „007“ číslo a z „=…“ vzorec
+    return typeof v === 'string' && v ? "'" + v : v;
   });
 }
 
@@ -253,8 +244,19 @@ function insert_(key, objs) {
 }
 
 function update_(key, obj) {
+  updateAll_(key, [obj]);
+}
+
+/** Uloží změněné řádky; sousední řádky jedním zápisem. */
+function updateAll_(key, objs) {
+  if (!objs.length) return;
   const t = table_(key);
-  t.sh.getRange(obj._row, 1, 1, t.headers.length).setValues([toCells_(t, obj)]);
+  const sorted = objs.slice().sort((a, b) => a._row - b._row);
+  for (let i = 0, j; i < sorted.length; i = j) {
+    j = i + 1;
+    while (j < sorted.length && sorted[j]._row === sorted[j - 1]._row + 1) j++;
+    t.sh.getRange(sorted[i]._row, 1, j - i, t.headers.length).setValues(sorted.slice(i, j).map((o) => toCells_(t, o)));
+  }
   markWrite_(key);
 }
 
@@ -1145,6 +1147,13 @@ function groupTeams_(ev, rows) {
   });
 }
 
+/** Jiný platný řádek téhož hráče ve stejném turnaji (řádky družstev bez hráče se nepočítají). */
+function activeDuplicate_(eventRows, r) {
+  if (isTeamRow_(r)) return undefined;
+  return eventRows.find((x) => x.id !== r.id && x.tournamentId === r.tournamentId && x.status !== CANCELLED && !isTeamRow_(x)
+    && samePlayer_(rowToPlayer_(x), rowToPlayer_(r)));
+}
+
 function teamRows_(rows, key) {
   return rows.filter((r) => r.tournamentId + '|' + norm_(r.team) === key);
 }
@@ -1255,7 +1264,7 @@ function applyApplicationChanges_(ev, appRows, eventRows, changes, now, opts) {
       if (!t) return fail('Turnaj už neexistuje.');
       if (!admin && tournamentClosed_(t, now)) return fail(`Přihlašování na turnaj „${t.short || t.name}“ je už uzavřené, odhlášení nejde vrátit.`);
       const others = eventRows.filter((x) => x !== r && x.tournamentId === t.id && x.status !== CANCELLED);
-      if (t.type !== 'team' && others.some((x) => samePlayer_(rowToPlayer_(x), rowToPlayer_(r)))) {
+      if (activeDuplicate_(eventRows, r)) {
         return fail(`${fullName_(rowToPlayer_(r))} je do turnaje „${t.short || t.name}“ už přihlášen(a) jinou přihláškou.`);
       }
       if (t.capacity && !admin) {
@@ -1295,9 +1304,15 @@ function applyApplicationChanges_(ev, appRows, eventRows, changes, now, opts) {
     const otherTeams = uniq_(eventRows.filter((x) => x.tournamentId === g.tournamentId && x.status !== CANCELLED).map((x) => norm_(x.team)));
     if (otherTeams.indexOf(norm_(g.name)) >= 0) return fail(`Družstvo „${g.name}“ je už přihlášené.`);
     if (!admin && t && t.capacity && otherTeams.length >= t.capacity) return fail(`Soutěž „${t.short || t.name}“ je už naplněná.`);
+    if (!admin && t && tournamentClosed_(t, now)) return fail(`Přihlašování na „${t.short || t.name}“ je už uzavřené, odhlášení nejde vrátit.`);
     const rs = teamRows_(appRows, g.key);
     const last = rs.map((r) => String(r.updatedAt || '')).sort().pop();
-    rs.filter((r) => String(r.updatedAt || '') === last).forEach((r) => { r.status = ''; touch(r); });
+    const back = rs.filter((r) => String(r.updatedAt || '') === last);
+    for (const r of back) {
+      const clash = activeDuplicate_(eventRows, r);
+      if (clash) return fail(`${fullName_(rowToPlayer_(r))} už hraje za družstvo „${clash.team}“.`);
+    }
+    back.forEach((r) => { r.status = ''; touch(r); });
     logs.push({ registrationId: '', action: 'obnovení družstva', detail: `${g.name} – ${g.tournament}` });
     lines.push(`Znovu přihlášeno družstvo: ${g.name} – ${g.tournament}`);
   }
@@ -1376,7 +1391,7 @@ function updateApplication_(body, adminUser) {
       { admin: !!adminUser, adminEmail: adminUser ? adminUser.email : '' });
     if (!res.ok) throw userError_(res.error);
     if (!adminUser && app.rows[0].email) limitPerEmail_('zmena', app.rows[0].email);
-    res.rows.forEach((r) => update_('registrations', r));
+    updateAll_('registrations', res.rows);
     insert_('registrations', res.newRows);
     logChanges_(ev, app.rows[0].applicationId, res.logs, adminUser ? adminUser.email : 'přihlášený (odkaz z e-mailu)', now);
     const rows = table_('registrations').rows.filter((r) => r.editToken === app.rows[0].editToken);
@@ -1749,6 +1764,10 @@ const ADMIN_ACTIONS = {
         row.tournamentId = t.id;
       }
       if (!row.surname || !row.firstName) throw userError_('Jméno a příjmení nesmí být prázdné.');
+      const joins = row.status !== CANCELLED && (before.status === CANCELLED || before.tournamentId !== row.tournamentId);
+      if (joins && activeDuplicate_(table_('registrations').rows.filter((r) => r.eventId === ev.id), row)) {
+        throw userError_(`${fullName_(rowToPlayer_(row))} už v turnaji „${tourShortById_(ev, row.tournamentId)}“ je.`);
+      }
       const now = new Date();
       const logs = registrationDiff_(ev, before, row);
       if (!logs.length) return { registration: stripRow_(row) };
@@ -1796,7 +1815,7 @@ const ADMIN_ACTIONS = {
     });
   },
 
-  /** Přepočet ratingu z aktuální LOK / rapid LOK: updates = [{ id, rn, rf }] (spočítá web z listiny). */
+  /** Přepočet z aktuální LOK / rapid LOK: updates = [{ id, rn, rf, title?, year?, sex? }] (spočítá web z listiny). */
   updateRatings(body, user) {
     const ev = loadEventById_(body.eventId);
     assertCanEdit_(user, ev);
@@ -1806,30 +1825,37 @@ const ADMIN_ACTIONS = {
       table_('registrations').rows.forEach((r) => { if (r.eventId === ev.id) byId[r.id] = r; });
       const now = new Date();
       const logs = {};
-      let changed = 0;
+      const touched = [];
       updates.forEach((u) => {
         const row = byId[String(u && u.id)];
         if (!row || !row.surname || row.inLok !== YES) return;
         const rn = toInt_(u.rn);
         const rf = toInt_(u.rf);
-        if (toInt_(row.rn) === rn && toInt_(row.rf) === rf) return;
+        // údaje z přihlášky pošle prohlížeč hráče – titul, ročník a pohlaví se opraví podle listiny
+        const title = 'title' in u ? clean_(u.title, 5) : String(row.title || '');
+        const year = toInt_(u.year) || toInt_(row.year);
+        const oldSex = row.sex === 'F' ? 'F' : '';
+        const sex = 'sex' in u ? (u.sex === 'F' ? 'F' : '') : oldSex;
         const t = ev.tournaments.find((x) => x.id === row.tournamentId);
         const parts = [];
         if (toInt_(row.rn) !== rn) parts.push(`ELO ČR ${toInt_(row.rn) || '—'} → ${rn || '—'}`);
         if (toInt_(row.rf) !== rf) parts.push(`FIDE ${toInt_(row.rf) || '—'} → ${rf || '—'}`);
+        if (String(row.title || '') !== title) parts.push(`titul ${row.title || '—'} → ${title || '—'}`);
+        if (toInt_(row.year) !== year) parts.push(`ročník ${toInt_(row.year) || '—'} → ${year}`);
+        if (oldSex !== sex) parts.push(`pohlaví → ${sex === 'F' ? 'žena' : 'muž'}`);
+        if (!parts.length || touched.indexOf(row) >= 0) return;
         (logs[row.applicationId] = logs[row.applicationId] || []).push({
           registrationId: row.id, action: 'přepočet ratingu',
           detail: `${row.surname} ${row.firstName} – ${t ? t.short || t.name : ''}${t && t.rating === 'rapid' ? ' (rapid)' : ''}: ${parts.join('; ')}`,
         });
         row.rn = rn || '';
         row.rf = rf || '';
-        row.updatedAt = now.toISOString();
-        row.updatedBy = user.email;
-        update_('registrations', row);
-        changed++;
+        Object.assign(row, { title, year, sex, updatedAt: now.toISOString(), updatedBy: user.email });
+        touched.push(row);
       });
+      updateAll_('registrations', touched);
       Object.keys(logs).forEach((appId) => logChanges_(ev, appId, logs[appId], user.email, now));
-      return { changed };
+      return { changed: touched.length };
     });
   },
 
@@ -1918,6 +1944,8 @@ const MAIL_QUEUED = 'čeká';
 const MAIL_SENT = 'odesláno';
 const MAIL_FAILED = 'chyba'; // jiná chyba než limit (např. vadná adresa): zkouší se znovu, ale frontu nedrží
 const MAIL_RETRY_DAYS = 3;
+const MAIL_FAILED_SHOW_DAYS = 14; // jak dlouho administrace na nedoručené upozorňuje
+const MAIL_CLAIM_ = 'mail_queue_running';
 const MAIL_LOW = 20;
 
 function mailProvider_() {
@@ -1977,8 +2005,26 @@ function queueMail_(m, err) {
   return false;
 }
 
-/** Odešle čekající e-maily, dokud to limit dovolí. Vrací počet odeslaných. */
+/** Odešle čekající e-maily; když už je odesílá jiná úloha, nedělá nic (jinak by odešly dvakrát). Vrací počet odeslaných. */
 function processMailQueue_() {
+  // zámek jen na obsazení fronty – odesílání trvá a přihlášky by zatím čekaly
+  const cache = CacheService.getScriptCache();
+  const free = withLock_(() => {
+    if (cache.get(MAIL_CLAIM_)) return false;
+    cache.put(MAIL_CLAIM_, '1', 1800); // pojistka, kdyby úloha skončila bez uvolnění
+    return true;
+  });
+  if (!free) return 0;
+  try {
+    return sendQueuedMails_();
+  } finally {
+    SpreadsheetApp.flush();
+    cache.remove(MAIL_CLAIM_);
+  }
+}
+
+/** Odešle čekající e-maily, dokud to limit dovolí. Volá jen processMailQueue_. */
+function sendQueuedMails_() {
   const retryFrom = new Date(Date.now() - MAIL_RETRY_DAYS * 864e5).toISOString();
   const queue = table_('mails').rows
     .filter((r) => r.status === MAIL_QUEUED || (r.status === MAIL_FAILED && String(r.createdAt) >= retryFrom))
@@ -2006,10 +2052,13 @@ function processMailQueue_() {
 }
 
 function systemStatus_(user) {
-  const out = { mail: { provider: mailProvider_(), queued: 0, remaining: null } };
+  const out = { mail: { provider: mailProvider_(), queued: 0, failed: 0, remaining: null } };
   try { out.publish = publishStatus_(user); } catch (e) { /* bez oprávnění */ }
   try {
-    out.mail.queued = table_('mails').rows.filter((r) => r.status === MAIL_QUEUED).length;
+    const mails = table_('mails').rows;
+    out.mail.queued = mails.filter((r) => r.status === MAIL_QUEUED).length;
+    const since = new Date(Date.now() - MAIL_FAILED_SHOW_DAYS * 864e5).toISOString();
+    out.mail.failed = mails.filter((r) => r.status === MAIL_FAILED && String(r.createdAt) >= since).length;
     if (out.mail.provider === 'gmail') out.mail.remaining = MailApp.getRemainingDailyQuota();
   } catch (e) { /* bez oprávnění */ }
   if (user && user.role === 'superadmin') {
@@ -2165,14 +2214,14 @@ const ANONYMIZE_AFTER_MONTHS = 12;
 const JOB_HANDLERS = ['hourlyJobs', 'dailyJobs'];
 
 function hourlyJobs() {
-  processMailQueue_();
+  try { processMailQueue_(); } catch (e) { console.error('Odeslání fronty e-mailů selhalo', e); }
   try { publishCheck_(); } catch (e) { console.error('Kontrola aktualizace webu selhala', e); }
 }
 
 function dailyJobs() {
   try { backupSpreadsheet_(false); } catch (e) { console.error('Záloha selhala', e); }
   try { anonymizeOldApplications_(new Date()); } catch (e) { console.error('Anonymizace selhala', e); }
-  processMailQueue_();
+  try { processMailQueue_(); } catch (e) { console.error('Odeslání fronty e-mailů selhalo', e); }
   try { dispatchPublish_(PropertiesService.getScriptProperties(), Date.now(), true); } catch (e) { console.error('Denní aktualizace webu selhala', e); }
 }
 
