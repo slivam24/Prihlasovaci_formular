@@ -59,7 +59,7 @@
     const from = parse(ev.dateFrom);
     if (!from) return null;
     const to = parse(ev.dateTo) || from;
-    const end = new Date(to.getTime() + DAY);
+    const end = new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1); // ne + 24 h: den změny času má 25
     const d = (x) => iso(x).replace(/-/g, '');
     const text = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
     const url = new URL(formUrl(ev), location.href).toString();

@@ -223,6 +223,10 @@
       out.push(`<p class="notice-inline">Dnes lze odeslat už jen ${R.plural(m.remaining, 'e-mail', 'e-maily', 'e-mailů')}
         (limit Google účtu je 100 denně). Další potvrzení se uloží a odešlou později automaticky.</p>`);
     }
+    if (m.failed) {
+      out.push(`<p class="notice-inline">${R.plural(m.failed, 'e-mail se nepodařilo', 'e-maily se nepodařilo', 'e-mailů se nepodařilo')} odeslat
+        (za posledních 14 dní). Zkouší se znovu 3 dny. Adresy a důvod najde hlavní správce v tabulce, list E-maily.</p>`);
+    }
     if (sys.jobs === false) {
       out.push(`<p class="notice-inline">Automatické zálohy a odesílání čekajících e-mailů nejsou zapnuté. V tabulce s daty
         spusťte menu <strong>Turnaje → Zapnout zálohy a frontu e-mailů</strong> a potvrďte oprávnění.</p>`);
@@ -254,6 +258,9 @@
       xlsxPromise = new Promise((resolve, reject) => {
         const s = document.createElement('script');
         s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+        // podvržený soubor prohlížeč nespustí (stránka má přihlášení správce)
+        s.integrity = 'sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw';
+        s.crossOrigin = 'anonymous';
         s.onload = () => resolve(window.XLSX);
         s.onerror = () => { xlsxPromise = null; reject(new Error('Knihovnu pro Excel se nepodařilo načíst.')); };
         document.head.appendChild(s);

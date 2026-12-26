@@ -161,60 +161,6 @@ test('věkové kategorie GP: do mladší ne, do starší ano, výchozí podle ro
   assert.deepEqual([t2.signup, t2.deadline, t2.note, t2.categories], ['open', day(25), 'sraz 8:00 u nádraží', [2016, 2012]]);
 });
 
-/** Stav jako v provozu: jedna akce se všemi soutěžemi (před rozdělením). */
-function bigCalendar(props) {
-  const fs = require('fs');
-  const path = require('path');
-  const gas = createGas({ owner: OWNER, props: Object.assign({ KALENDAR_2026_V2: 'later', KALENDAR_2026_V3: 'later' }, props || {}) });
-  const { event } = parseImport(fs.readFileSync(path.join(__dirname, '../podklady/klubovy_kalendar_2026_2027.json'), 'utf8'));
-  event.status = 'otevreno';
-  event.slug = 'kalendar-2026-2027'; // adresa jako u akce založené v provozu
-  const res = gas.post({ action: 'admin.saveEvent', idToken: fakeToken(OWNER), event });
-  assert.equal(res.ok, true, res.error);
-  return { gas, ev: res.event };
-}
-
-test('jednorázová úprava kalendáře: kategorie a uzávěrka 2 dny před (jen neupravené)', () => {
-  const { gas } = bigCalendar();
-  const sheet = gas.sheets['Turnaje'];
-  const h = sheet.data[0];
-  const row = (name) => sheet.data.find((r) => r[h.indexOf('name')] === name);
-  const gp = row('3. turnaj GP Ústeckého kraje');
-  const kp = row('Krajský přebor v rapid šachu HD8–HD20');
-  gp[h.indexOf('deadline')] = '2027-01-09'; gp[h.indexOf('categories')] = '';
-  kp[h.indexOf('deadline')] = '2027-04-05';
-  gas.props.KALENDAR_2026_V2 = '';
-  gas.get({ action: 'events' });
-  const ev = gas.get({ action: 'event', slug: 'kalendar-2026-2027' }).event;
-  const t = (name) => ev.tournaments.find((x) => x.name === name);
-  assert.equal(t('3. turnaj GP Ústeckého kraje').deadline, '2027-01-14');
-  assert.deepEqual(t('3. turnaj GP Ústeckého kraje').categories, [2016, 2012, 2008]);
-  assert.equal(t('Krajský přebor v rapid šachu HD8–HD20').deadline, '2027-04-05', 'ručně změněnou uzávěrku nechá');
-  assert.ok(gas.props.KALENDAR_2026_V2);
-});
-
-test('rozdělení kalendáře na samostatné akce i s přihláškami', () => {
-  const { gas, ev } = bigCalendar();
-  const gp = ev.tournaments.find((t) => t.name === '3. turnaj GP Ústeckého kraje');
-  const kp = ev.tournaments.find((t) => t.name === 'Krajský přebor v rapid šachu HD8–HD20');
-  const p = Object.assign(player(5, 'Malý'), { year: 2013 });
-  const reg = gas.post({ action: 'register', slug: 'kalendar-2026-2027', mode: 'individual', email: 'r@x.cz', player: p, tournaments: [gp.id, kp.id] });
-  assert.equal(reg.ok, true, reg.error);
-  gas.props.KALENDAR_2026_V3 = '';
-  const club = gas.get({ action: 'events', kind: 'club' }).events;
-  assert.equal(club.length, 121);
-  assert.equal(gas.get({ action: 'event', slug: 'kalendar-2026-2027' }).ok, false, 'původní akce zmizela');
-  const gpEv = club.find((e) => e.tournaments[0].id === gp.id);
-  assert.deepEqual([gpEv.name, gpEv.group, gpEv.dateFrom, gpEv.deadline], ['3. turnaj GP Ústeckého kraje', 'mladez', '2027-01-16', gp.deadline]);
-  const list = gas.get({ action: 'list', slug: gpEv.slug }).tournaments[gp.id];
-  assert.deepEqual(list.map((x) => x.name), ['Malý Jan'], 'přihláška se přesunula');
-  const app = gas.get({ action: 'application', token: reg.editToken });
-  assert.equal(app.ok, true, app.error);
-  assert.equal(app.application.entries.length, 1, 'odkaz na změnu ukáže řádky jedné akce');
-  const detail = gas.post({ action: 'admin.event', idToken: fakeToken(OWNER), id: gpEv.id });
-  assert.equal(detail.registrations.length, 1);
-});
-
 test('role klubový admin: celá klubová sekce, z pořadatelské jen své akce', () => {
   const gas = createGas({ owner: OWNER });
   const as = (who) => (action, body) => gas.post(Object.assign({ action: 'admin.' + action, idToken: fakeToken(who) }, body));

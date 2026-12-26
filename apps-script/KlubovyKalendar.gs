@@ -2,15 +2,11 @@
  * Klubová sekce – termínový kalendář ÚKŠS 2026/2027 (data z podklady/klubovy_kalendar_2026_2027.json).
  * Každá soutěž je samostatná akce druhu „klubová sekce“ (přehled klub.html).
  *
- * Jednorázové kroky, spouští se samy při požadavku na backend a poznamenají se do vlastností skriptu:
- *  - SEED_KALENDAR_2026: založení akcí (nová instalace), menu Turnaje → Založit klubový kalendář 2026/2027
- *  - KALENDAR_2026_V2: úprava původní jedné akce (kategorie, uzávěrky 2 dny předem)
- *  - KALENDAR_2026_V3: rozdělení původní jedné akce se všemi soutěžemi na samostatné akce (i s přihláškami)
+ * Založení akcí v nové instalaci se spustí samo při prvním požadavku a poznamená se do vlastnosti skriptu
+ * SEED_KALENDAR_2026; ručně menu Turnaje → Založit klubový kalendář 2026/2027.
  */
 
 const SEED_KALENDAR_PROP_ = 'SEED_KALENDAR_2026';
-const MIGRATE_KALENDAR_PROP_ = 'KALENDAR_2026_V2';
-const SPLIT_KALENDAR_PROP_ = 'KALENDAR_2026_V3';
 
 function onceProp_(prop, fn) {
   const props = PropertiesService.getScriptProperties();
@@ -26,8 +22,6 @@ function onceProp_(prop, fn) {
 }
 
 function maybeSeedClubCalendar_() { return onceProp_(SEED_KALENDAR_PROP_, seedClubCalendar_); }
-function maybeMigrateClubCalendar_() { return onceProp_(MIGRATE_KALENDAR_PROP_, migrateClubCalendar_); }
-function maybeSplitClubCalendar_() { return onceProp_(SPLIT_KALENDAR_PROP_, splitClubCalendar_); }
 
 function clubOwner_() {
   return table_('users').rows.find((u) => u.role === 'superadmin' && u.active !== 'NE');
@@ -83,87 +77,6 @@ function clubTournament_(t) {
     'minBirthYear', 'maxBirthYear', 'boards', 'reserves'].forEach((k) => { if (t[k] != null) out[k] = t[k]; });
   out.feeRules = '[]';
   return out;
-}
-
-/** Verze 2 (původní jedna akce): kategorie u GP a KP mládeže, uzávěrky 2 dny předem – jen neupravené hodnoty. */
-function migrateClubCalendar_() {
-  const ev = loadEvents_().find((e) => e.slug === CLUB_CALENDAR_2026_.slug);
-  if (!ev) return 0;
-  const src = clubSourceIndex_();
-  let n = 0;
-  table_('tournaments').rows.filter((r) => r.eventId === ev.id).forEach((r) => {
-    const from = String(readCell_('dateFrom', r.dateFrom) || '');
-    const s = src[r.name + '|' + from];
-    if (!s) return;
-    let changed = false;
-    if (s.categories && !String(r.categories || '').trim()) { r.categories = s.categories; changed = true; }
-    const deadline = String(readCell_('deadline', r.deadline) || '');
-    if (s.deadline && from && deadline === addDays_(from, -7) && deadline !== s.deadline) { r.deadline = s.deadline; changed = true; }
-    if (changed) { update_('tournaments', r); n++; }
-  });
-  if (n) clearPublicCache_();
-  return n;
-}
-
-function clubSourceIndex_() {
-  const src = {};
-  CLUB_CALENDAR_2026_.tournaments.forEach((t) => { src[t.name + '|' + t.dateFrom] = t; });
-  return src;
-}
-
-/**
- * Verze 3: původní akce se všemi soutěžemi se rozdělí – každá soutěž dostane vlastní akci (klubová sekce),
- * turnaj se do ní přesune i s přihláškami a záznamy změn. Původní akce se pak smaže.
- */
-function splitClubCalendar_() {
-  const big = loadEvents_().find((e) => e.slug === CLUB_CALENDAR_2026_.slug);
-  if (!big) return 0;
-  const src = clubSourceIndex_();
-  const taken = {};
-  loadEvents_().forEach((e) => { if (e.id !== big.id) taken[e.slug] = true; });
-  const bigRow = table_('events').rows.find((r) => r.id === big.id);
-  const now = new Date().toISOString();
-  const base = {
-    contactEmail: bigRow.contactEmail, admins: bigRow.admins, extras: bigRow.extras, issuer: bigRow.issuer,
-    createdBy: bigRow.createdBy,
-  };
-  const tours = table_('tournaments').rows.filter((r) => r.eventId === big.id);
-  const evRows = [];
-  const newEventOf = {};
-  tours.forEach((r) => {
-    const t = {
-      name: String(r.name), place: String(r.place || ''), dateFrom: String(readCell_('dateFrom', r.dateFrom) || big.dateFrom),
-      dateTo: String(readCell_('dateTo', r.dateTo) || ''), deadline: String(readCell_('deadline', r.deadline) || ''),
-      infoUrl: String(r.infoUrl || ''),
-    };
-    const s = src[t.name + '|' + t.dateFrom];
-    t.group = s ? s.group : 'ostatni';
-    const er = clubEventRow_(t, base, taken, now);
-    if (big.status !== 'otevreno') er.status = big.status;
-    evRows.push(er);
-    newEventOf[r.id] = er.id;
-  });
-  insert_('events', evRows);
-  tours.forEach((r) => { r.eventId = newEventOf[r.id]; r.order = 1; update_('tournaments', r); });
-  const regEvent = {};
-  table_('registrations').rows.filter((r) => r.eventId === big.id).forEach((r) => {
-    const target = newEventOf[r.tournamentId];
-    if (!target) return;
-    r.eventId = target;
-    regEvent[r.id] = target;
-    regEvent['app:' + r.applicationId] = regEvent['app:' + r.applicationId] || target;
-    update_('registrations', r);
-  });
-  table_('changes').rows.filter((c) => c.eventId === big.id).forEach((c) => {
-    const target = regEvent[c.registrationId] || regEvent['app:' + c.applicationId];
-    if (!target) return;
-    c.eventId = target;
-    update_('changes', c);
-  });
-  remove_('events', table_('events').rows.filter((r) => r.id === big.id));
-  Object.keys(DB_CACHE_).forEach((k) => delete DB_CACHE_[k]);
-  clearPublicCache_();
-  return evRows.length;
 }
 
 function createClubCalendar() {

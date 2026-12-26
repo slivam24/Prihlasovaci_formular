@@ -8,6 +8,16 @@ const crypto = require('node:crypto');
 
 const CLIENT_ID = 'dev-client-id';
 
+/** Jako Sheets: úvodní apostrof vynutí text a neukládá se, jinak se text podobný číslu, logické hodnotě či datu převede. */
+function sheetValue(v) {
+  if (typeof v !== 'string') return v;
+  if (v.startsWith("'")) return v.slice(1);
+  if (/^\d+$/.test(v)) return Number(v);
+  if (/^(true|false)$/i.test(v)) return v.toLowerCase() === 'true';
+  const d = v.match(/^(\d{1,2})\/(\d{1,2})$/);
+  return d ? new Date(Date.UTC(2026, d[2] - 1, d[1])) : v;
+}
+
 class FakeRange {
   constructor(sheet, r, c, nr, nc) { Object.assign(this, { sheet, r, c, nr, nc }); }
   getValues() {
@@ -31,8 +41,7 @@ class FakeRange {
     values.forEach((row, i) => {
       const target = this.sheet.data[this.r - 1 + i] || (this.sheet.data[this.r - 1 + i] = []);
       row.forEach((v, j) => {
-        // Sheets: úvodní apostrof vynutí text a neukládá se
-        target[this.c - 1 + j] = typeof v === 'string' && v.startsWith("'") ? v.slice(1) : v;
+        target[this.c - 1 + j] = sheetValue(v);
       });
     });
     for (let i = 0; i < this.sheet.data.length; i++) if (!this.sheet.data[i]) this.sheet.data[i] = [];
