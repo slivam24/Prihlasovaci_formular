@@ -46,7 +46,7 @@ s **našeptáváním z listiny LOK**. Přihlášky jde exportovat **přímo pro 
   v administraci je upozornění; volitelně odesílání přes Brevo (300 e-mailů denně zdarma),
 - **denní záloha tabulky** do složky „Přihlášky – zálohy“ na Disku (jen při změně; 14 posledních + 1 za měsíc),
 - **ochrana osobních údajů**: stránka `ochrana-udaju.html?akce=…` (správcem je pořadatel akce), upozornění ve formuláři,
-  e-maily a poznámky se 12 měsíců po akci automaticky mažou,
+  e-maily, poznámky a podrobnosti v záznamu změn se 12 měsíců po akci automaticky mažou,
 - **import akce z propozic přes AI**: tlačítko „Importovat z propozic (AI)“ zkopíruje zadání pro ChatGPT / Clauda,
   odpověď (JSON) se vloží zpět a akce se otevře vyplněná v editoru ke kontrole (formát a převod: `docs/js/import.js`),
 - **sekce se navzájem neovlivňují**: každá má své akce, import a nová akce se zakládají do sekce, ve které jste,

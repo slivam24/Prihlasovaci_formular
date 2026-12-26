@@ -317,7 +317,7 @@
       const f = e.target;
       const val = (card, field) => { const el = $(`[data-f="${field}"]`, card); return el ? el.value.trim() : ''; };
       const event = {
-        id: id || undefined,
+        id: id || undefined, updatedAt: ev.updatedAt,
         name: f.name.value, place: f.place.value, status: f.status.value, kind: f.kind.value, group: f.group.value,
         dateFrom: f.dateFrom.value, dateTo: f.dateTo.value, deadline: f.deadline.value,
         slug: f.slug.value, infoUrl: f.infoUrl.value, intro: f.intro.value,

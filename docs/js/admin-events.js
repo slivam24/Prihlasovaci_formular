@@ -118,6 +118,7 @@
       try {
         const res = await call('saveEvent', { event: Object.assign({}, ev, { status }) });
         ev.status = res.event.status;
+        ev.updatedAt = res.event.updatedAt;
         delete memo.event[id];
         renderEvents(data);
       } catch (e) { alert(e.message); }
