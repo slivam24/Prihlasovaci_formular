@@ -229,17 +229,19 @@
   const TENS = ['', '', 'dvacet', 'třicet', 'čtyřicet', 'padesát', 'šedesát', 'sedmdesát', 'osmdesát', 'devadesát'];
   const HUNDREDS = ['', 'sto', 'dvěstě', 'třista', 'čtyřista', 'pětset', 'šestset', 'sedmset', 'osmset', 'devětset'];
 
-  function under1000(n) {
-    const h = Math.floor(n / 100);
+  /** masc = počítané je mužského rodu (tisíc, milion, haléř): „jeden“, „dva“; koruna: „jedna“, „dvě“ (ale „dvacetdva“). */
+  function under1000(n, masc) {
     const rest = n % 100;
-    let out = HUNDREDS[h];
-    if (rest < 20) out += ONES[rest];
-    else out += TENS[Math.floor(rest / 10)] + ONES[rest % 10];
+    const ones = (i) => (i === 1 && masc ? 'jeden' : ONES[i]);
+    let out = HUNDREDS[Math.floor(n / 100)];
+    if (rest === 2 && !masc) out += 'dvě';
+    else if (rest < 20) out += ones(rest);
+    else out += TENS[Math.floor(rest / 10)] + ones(rest % 10);
     return out;
   }
 
   /** 1234 → „jedentisícdvěstětřicetčtyři“ (jak se píše na pokladní doklady). */
-  function numberWords(n) {
+  function numberWords(n, masc) {
     n = Math.floor(Math.abs(n));
     if (n === 0) return 'nula';
     const millions = Math.floor(n / 1e6);
@@ -247,14 +249,14 @@
     const rest = n % 1000;
     let out = '';
     if (millions) {
-      out += millions === 1 ? 'jedenmilion' : under1000(millions).replace(/^dva$/, 'dva') + (millions < 5 ? 'miliony' : 'milionů');
+      out += millions === 1 ? 'jedenmilion' : under1000(millions, true) + (millions < 5 ? 'miliony' : 'milionů');
     }
     if (thousands) {
       if (thousands === 1) out += 'jedentisíc';
-      else if (thousands < 5) out += under1000(thousands) + 'tisíce';
-      else out += under1000(thousands) + 'tisíc';
+      else if (thousands < 5) out += under1000(thousands, true) + 'tisíce';
+      else out += under1000(thousands, true) + 'tisíc';
     }
-    out += under1000(rest);
+    out += under1000(rest, masc);
     return out;
   }
 
@@ -262,7 +264,7 @@
     const kc = Math.floor(amount);
     const h = Math.round((amount - kc) * 100);
     let out = numberWords(kc) + ' Kč';
-    if (h) out += ' ' + numberWords(h) + ' hal.';
+    if (h) out += ' ' + numberWords(h, true) + ' hal.';
     return out.charAt(0).toUpperCase() + out.slice(1);
   }
 
