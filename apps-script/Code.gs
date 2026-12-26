@@ -669,7 +669,9 @@ function processRegistration_(data, ev, existing, now, opts) {
   const mode = data.mode === 'team' ? 'team' : 'individual';
   const extras = cleanExtras_(ev.extras, data.extras || {}, mode);
   const active = existing.filter((r) => r.status !== CANCELLED);
-  const applicationId = makeId_(now);
+  let applicationId = makeId_(now);
+  // stejné číslo by spojilo platby dvou přihlášek
+  while (existing.some((r) => r.applicationId === applicationId)) applicationId = makeId_(now);
   const editToken = opts.editToken || makeToken_();
   const base = {
     applicationId, eventId: ev.id, createdAt: now.toISOString(), email, mode,
@@ -774,6 +776,11 @@ function processRegistration_(data, ev, existing, now, opts) {
       extras,
     },
   };
+}
+
+function sameIssuer_(a, b) {
+  const ico = (x) => String(x.ico || '').replace(/\s/g, '');
+  return (!!ico(a) && ico(a) === ico(b)) || norm_(a.name) === norm_(b.name);
 }
 
 function receiptView_(r) {
@@ -1696,7 +1703,8 @@ const ADMIN_ACTIONS = {
       if (!issuer.name) throw userError_('V nastavení akce vyplňte údaje pro doklady (název klubu, IČO, adresa).');
       // klubová sekce má vlastní číselnou řadu dokladů (sekce se navzájem neovlivňují)
       const prefix = issuer.prefix || `${ev.kind === 'club' ? 'K' : ''}${eventYear_(ev)}-`;
-      let seq = all.filter((r) => String(r.number).indexOf(prefix) === 0)
+      // každý klub má svou řadu, i když dva kluby používají stejnou předponu
+      let seq = all.filter((r) => String(r.number).indexOf(prefix) === 0 && (r.eventId === ev.id || sameIssuer_(parseJson_(r.issuer, {}), issuer)))
         .reduce((m, r) => Math.max(m, toInt_(String(r.number).slice(prefix.length))), 0);
       const now = new Date();
       const out = list.map((rc) => {

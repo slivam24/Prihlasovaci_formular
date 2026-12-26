@@ -137,4 +137,10 @@ test('položky k úhradě a částka slovy', () => {
   assert.equal(P.amountWords(15000), 'Patnácttisíc Kč');
   assert.equal(P.amountWords(120.5), 'Stodvacet Kč padesát hal.');
   assert.equal(P.amountWords(0), 'Nula Kč');
+  assert.equal(P.amountWords(1), 'Jedna Kč');
+  assert.equal(P.amountWords(2), 'Dvě Kč');
+  assert.equal(P.amountWords(102), 'Stodvě Kč');
+  assert.equal(P.amountWords(22), 'Dvacetdva Kč');
+  assert.equal(P.amountWords(21000), 'Dvacetjedentisíc Kč');
+  assert.equal(P.amountWords(2000002.01), 'Dvamilionydvě Kč jeden hal.');
 });

@@ -236,3 +236,27 @@ test('přepočet podle listiny: titul, ročník, pohlaví, jiné jméno pod ID; 
   const r = admin('event', { id: ev.id }).registrations.map((x) => [x.surname, x.rn, x.title, x.year, x.sex]);
   assert.deepEqual(r.slice(0, 3), [['Hráč1', 1500, '', 1990, 'F'], ['Hráč2', 1600, '', 1990, 'F'], ['Hráč3', 1500, 'GM', 2000, '']]);
 });
+
+test('číslo přihlášky se v akci neopakuje', () => {
+  const { gas, admin, ev, reg } = setup();
+  const first = reg(1).id;
+  // generátor nejdřív znovu nabídne číslo první přihlášky
+  gas.ctx.offered = [first];
+  gas.run('const realMakeId = makeId_; makeId_ = (now, len) => (!len && offered.length ? offered.pop() : realMakeId(now, len));');
+  assert.equal(reg(2).ok, true);
+  assert.equal(gas.ctx.offered.length, 0);
+  assert.equal(new Set(admin('event', { id: ev.id }).registrations.map((r) => r.applicationId)).size, 2);
+});
+
+test('doklady: každý klub má svou řadu, akce téhož klubu pokračují', () => {
+  const { admin } = setup();
+  const issue = (name, issuer) => {
+    const ev = admin('saveEvent', { event: { name, dateFrom: '2099-05-08', issuer, tournaments: [{ name: 'A' }] } }).event;
+    return () => admin('issueReceipts', { eventId: ev.id, receipts: [{ payer: 'X', items: [{ key: 'k' + Math.random(), label: 'l', amount: 1 }] }] }).issued[0].number;
+  };
+  const alfa = issue('Alfa 1', { name: 'ŠK Alfa', ico: '123 45 678' });
+  const beta = issue('Beta 1', { name: 'ŠK Beta' });
+  const alfa2 = issue('Alfa 2', { name: 'Šachový klub Alfa', ico: '12345678' });
+  const beta2 = issue('Beta 2', { name: 'šk beta', ico: '999' });
+  assert.deepEqual([alfa(), beta(), alfa2(), beta2(), alfa()], ['2099-0001', '2099-0001', '2099-0002', '2099-0002', '2099-0003']);
+});
