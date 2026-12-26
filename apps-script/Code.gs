@@ -174,9 +174,12 @@ function withLock_(fn) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) throw userError_('Server je právě vytížený, zkuste to prosím za chvíli znovu.', 'busy');
   try {
+    // data načtená před čekáním na zámek mohou být zastaralá (posunuté řádky) → načíst znovu
+    Object.keys(DB_CACHE_).forEach((k) => delete DB_CACHE_[k]);
     return fn();
   } finally {
-    lock.releaseLock();
+    // tabulka zápisy odkládá: provést je dřív, než se dostane na řadu další požadavek
+    try { SpreadsheetApp.flush(); } finally { lock.releaseLock(); }
   }
 }
 
@@ -291,6 +294,7 @@ function buildEvent_(row, tourRows) {
     extras: parseJson_(row.extras, []),
     issuer: parseJson_(row.issuer, {}),
     createdBy: String(row.createdBy || ''),
+    updatedAt: String(row.updatedAt || ''),
     tournaments: tourRows.slice().sort((a, b) => toInt_(a.order) - toInt_(b.order)).map((t) => ({
       _row: t._row,
       id: String(t.id),
@@ -576,6 +580,24 @@ function cleanDate_(s) {
 // Přihlášky
 // =====================================================================
 
+const MAX_PER_EMAIL_HOUR_ = 10;
+
+/**
+ * Přihlášky i jejich změny posílají e-mail na zadanou adresu – bez omezení by šlo někoho zahltit
+ * a vyčerpat denní limit všem. Počítadlo zmizí hodinu po posledním započítaném požadavku.
+ * Volat v zámku, až když požadavek prošel kontrolou.
+ * shortcut: neomezuje různé adresy (Apps Script nezná IP), při zneužití přidat ověření proti robotům.
+ */
+function limitPerEmail_(kind, email) {
+  const cache = CacheService.getScriptCache();
+  const key = 'lim_' + kind + '_' + String(email).trim().toLowerCase();
+  const n = toInt_(cache.get(key));
+  if (n >= MAX_PER_EMAIL_HOUR_) {
+    throw userError_('Z tohoto e-mailu přišlo příliš mnoho požadavků. Zkuste to prosím za hodinu, nebo přihlaste více hráčů jednou přihláškou.', 'limit');
+  }
+  cache.put(key, String(n + 1), 3600);
+}
+
 function register_(body, adminUser) {
   // Formulář při výpadku spojení odešle přihlášku znovu se stejným submissionId – druhé odeslání
   // vrátí výsledek prvního a přihláška ani e-mail se nezdvojí.
@@ -598,6 +620,7 @@ function register_(body, adminUser) {
       if (!adminUser) err.extra = { event: publicEvent_(ev, creatorNames_()) };
       throw err;
     }
+    if (!adminUser) limitPerEmail_('reg', body.email);
     insert_('registrations', result.rows);
     if (subKey) {
       CacheService.getScriptCache().put(subKey, JSON.stringify({ id: result.applicationId, editToken: result.editToken }), 21600);
@@ -607,7 +630,6 @@ function register_(body, adminUser) {
         registrationId: r.id, action: 'přidáno pořadatelem', detail: `${r.surname} ${r.firstName} – ${tourShortById_(ev, r.tournamentId)}`,
       })), adminUser.email, new Date());
     }
-    SpreadsheetApp.flush();
     return { ev, result };
   });
   if (replay) return { id: replay.id, editToken: replay.editToken, mailDelayed: false, repeated: true };
@@ -1353,10 +1375,10 @@ function updateApplication_(body, adminUser) {
     const res = applyApplicationChanges_(ev, app.rows, eventRows, body.changes || {}, now,
       { admin: !!adminUser, adminEmail: adminUser ? adminUser.email : '' });
     if (!res.ok) throw userError_(res.error);
+    if (!adminUser && app.rows[0].email) limitPerEmail_('zmena', app.rows[0].email);
     res.rows.forEach((r) => update_('registrations', r));
     insert_('registrations', res.newRows);
     logChanges_(ev, app.rows[0].applicationId, res.logs, adminUser ? adminUser.email : 'přihlášený (odkaz z e-mailu)', now);
-    SpreadsheetApp.flush();
     const rows = table_('registrations').rows.filter((r) => r.editToken === app.rows[0].editToken);
     return { ev, res, now, rows };
   });
@@ -1517,12 +1539,29 @@ const ADMIN_ACTIONS = {
       const events = loadEvents_();
       const existing = input.id ? events.find((e) => e.id === String(input.id)) : null;
       if (input.id && !existing) throw userError_('Akce nebyla nalezena.');
-      if (existing) assertCanEdit_(user, existing);
+      if (existing) {
+        assertCanEdit_(user, existing);
+        // správce ukládá celou akci – ze starší stránky by přepsal změny, které mezitím uložil někdo jiný
+        if (String(input.updatedAt || '') !== existing.updatedAt) {
+          throw userError_('Akci mezitím změnil někdo jiný. Načtěte stránku znovu a úpravu zopakujte.', 'conflict');
+        }
+      }
       const clean = sanitizeEvent_(input, events, existing ? existing.id : null);
       // klubovou sekci spravuje klubový admin (a hlavní správce); pořadatel ji zakládat nesmí
       const mayClub = user.role === 'superadmin' || user.role === 'clubadmin' || (existing && existing.kind === 'club');
       if (clean.event.kind === 'club' && !mayClub) {
         throw userError_('Akce klubové sekce zakládá klubový admin nebo hlavní správce.', 'forbidden');
+      }
+      // turnaje s přihláškami smazat nejde – ověřit dřív, než se cokoli zapíše
+      const oldTours = existing ? existing.tournaments : [];
+      const keepIds = clean.tournaments.map((t) => t.id).filter(Boolean);
+      const removed = oldTours.filter((t) => keepIds.indexOf(t.id) < 0);
+      if (removed.length) {
+        const regs = table_('registrations').rows;
+        const used = removed.find((t) => regs.some((r) => r.tournamentId === t.id));
+        if (used) {
+          throw userError_(`Turnaj „${used.name}“ nelze smazat, má přihlášky (počítají se i zrušené). Změny se neuložily.`);
+        }
       }
       const now = new Date().toISOString();
 
@@ -1546,17 +1585,7 @@ const ADMIN_ACTIONS = {
         insert_('events', [evRow]);
       }
 
-      // turnaje: aktualizovat, přidat, smazat (jen bez přihlášek)
-      const oldTours = existing ? existing.tournaments : [];
-      const keepIds = clean.tournaments.map((t) => t.id).filter(Boolean);
-      const removed = oldTours.filter((t) => keepIds.indexOf(t.id) < 0);
-      if (removed.length) {
-        const regs = table_('registrations').rows;
-        const used = removed.filter((t) => regs.some((r) => r.tournamentId === t.id));
-        if (used.length) {
-          throw userError_(`Turnaj „${used[0].name}“ nelze smazat, už má přihlášky. Nejdřív je zrušte nebo smažte v tabulce.`);
-        }
-      }
+      // turnaje: aktualizovat, přidat, smazat
       const tourRows = table_('tournaments').rows;
       const toInsert = [];
       clean.tournaments.forEach((t) => {
@@ -1570,7 +1599,6 @@ const ADMIN_ACTIONS = {
       });
       if (removed.length) remove_('tournaments', tourRows.filter((r) => removed.some((t) => t.id === r.id)));
       insert_('tournaments', toInsert);
-      SpreadsheetApp.flush();
       Object.keys(DB_CACHE_).forEach((k) => delete DB_CACHE_[k]);
       clearPublicCache_();
       return { event: stripRow_(loadEventById_(evRow.id)) };
@@ -1658,7 +1686,7 @@ const ADMIN_ACTIONS = {
       const now = new Date();
       const out = list.map((rc) => {
         const items = (Array.isArray(rc.items) ? rc.items : []).map((it) => ({
-          key: clean_(it.key, 120), label: clean_(it.label, 200), person: clean_(it.person, 120),
+          key: clean_(it.key, 300), label: clean_(it.label, 200), person: clean_(it.person, 120),
           amount: cleanPrice_(it.amount) || 0,
         })).filter((it) => it.key && it.label);
         if (!items.length) throw userError_('Doklad musí mít aspoň jednu položku.');
@@ -1752,6 +1780,11 @@ const ADMIN_ACTIONS = {
       if ('infoUrl' in body) row.infoUrl = /^https?:\/\//.test(String(body.infoUrl || '')) ? clean_(body.infoUrl, 300) : '';
       if ('categories' in body && row.type !== 'team') row.categories = parseCategories_(body.categories).join(', ');
       update_('tournaments', row);
+      const evRow = table_('events').rows.find((r) => r.id === ev.id);
+      if (evRow) {
+        evRow.updatedAt = new Date().toISOString(); // stránka načtená před touto změnou ji už nesmí přepsat
+        update_('events', evRow);
+      }
       const labels = { open: 'přihlašování otevřeno', none: 'výpravu nepořádáme', league: 'dlouhodobá soutěž' };
       logChanges_(ev, '', [{
         action: before === signup ? 'úprava turnaje' : 'stav turnaje',
@@ -2215,12 +2248,20 @@ function pruneBackups_(folder, now) {
 
 /**
  * Ochrana osobních údajů: 12 měsíců po skončení akce smaže kontaktní e-maily, odkazy pro změnu
- * a volné texty (poznámky, sdělení). Jméno, ročník, klub a turnaj zůstávají (startovní listina, výsledky),
+ * a volné texty (poznámky, sdělení, podrobnosti v záznamu změn). Jméno, ročník, klub a turnaj zůstávají (startovní listina, výsledky),
  * pokladní doklady se nemění (účetní záznam). Vrací počet upravených řádků.
  */
 function anonymizeOldApplications_(now) {
   const limit = new Date(now.getFullYear(), now.getMonth() - ANONYMIZE_AFTER_MONTHS, now.getDate());
   const limitStr = Utilities.formatDate(limit, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  // e-maily v jakémkoli stavu (i chybné a neodeslané)
+  table_('mails').rows.forEach((m) => {
+    if (!m.to && !m.body) return;
+    if (String(m.sentAt || m.createdAt).slice(0, 10) >= limitStr) return;
+    m.to = ''; m.body = ''; m.replyTo = '';
+    if (m.status === MAIL_QUEUED) m.status = MAIL_FAILED; // bez adresy už není co posílat
+    update_('mails', m);
+  });
   const old = {};
   loadEvents_().forEach((ev) => {
     const end = ev.dateTo || ev.dateFrom;
@@ -2242,15 +2283,12 @@ function anonymizeOldApplications_(now) {
     n++;
   });
   table_('changes').rows.forEach((c) => {
-    if (!old[c.eventId] || !c.by || admins[String(c.by).toLowerCase()]) return;
-    c.by = '';
+    if (!old[c.eventId]) return;
+    const by = admins[String(c.by).toLowerCase()] ? c.by : '';
+    if (!c.detail && c.by === by) return;
+    c.by = by;
+    c.detail = ''; // bývají v něm staré e-maily, poznámky a volné texty
     update_('changes', c);
-  });
-  table_('mails').rows.forEach((m) => {
-    if (m.status === MAIL_SENT && m.sentAt && String(m.sentAt).slice(0, 10) < limitStr) {
-      m.to = ''; m.body = ''; m.replyTo = '';
-      update_('mails', m);
-    }
   });
   return n;
 }

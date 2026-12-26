@@ -22,8 +22,10 @@
    * Všechny položky k úhradě aktivních přihlášek.
    * Položka: { key, category, label, person, club, applicationId, email, amount }.
    * Startovné je za hráče a turnaj (u družstva za družstvo), doplňky za celou přihlášku.
+   * Když položka po zaplacení podražila (víc obědů…), rozdělí se podle dokladů na zaplacené části a doplatek.
+   * base = klíč položky bez přípony doplatku.
    */
-  function buildItems(ev, regs) {
+  function buildItems(ev, regs, receipts) {
     const items = [];
     const active = regs.filter((r) => r.status !== CANCELLED);
     const tour = (id) => ev.tournaments.find((t) => t.id === id);
@@ -86,7 +88,32 @@
         });
       });
     });
-    return items;
+    return splitPaid(items, receipts);
+  }
+
+  const SUPPLEMENT = '|doplatek';
+
+  function splitPaid(items, receipts) {
+    const lines = {}; // základní klíč → zaplacené řádky platných dokladů
+    (receipts || []).filter((r) => r.status !== 'stornováno').forEach((r) => (r.items || []).forEach((l) => {
+      const base = String(l.key).replace(/\|doplatek\d+$/, '');
+      (lines[base] = lines[base] || []).push(l);
+    }));
+    const out = [];
+    items.forEach((it) => {
+      it.base = it.key;
+      const paid = lines[it.key];
+      if (!paid) { out.push(it); return; }
+      const sum = paid.reduce((s, l) => s + (l.amount == null ? it.amount : Number(l.amount)), 0);
+      const rest = Math.round((it.amount - sum) * 100) / 100;
+      if (rest <= 0) { out.push(Object.assign(it, { key: paid[0].key })); return; }
+      paid.forEach((l) => out.push(Object.assign({}, it, { key: l.key, label: l.label || it.label, amount: Number(l.amount) })));
+      const used = paid.map((l) => l.key);
+      let key = it.key;
+      for (let n = 2; used.includes(key); n++) key = it.base + SUPPLEMENT + n;
+      out.push(Object.assign({}, it, { key, label: it.label + ' – doplatek', amount: rest }));
+    });
+    return out;
   }
 
   /** Klíč položky → doklad (jen platné doklady). */
@@ -107,10 +134,9 @@
    */
   function presenceList(ev, regs, receipts) {
     const paid = paidMap(receipts);
-    const items = buildItems(ev, regs);
-    const itemByKey = {};
-    items.forEach((it) => { itemByKey[it.key] = it; });
-    const unpaid = (it) => (it && !paid[it.key] ? it.amount : 0);
+    const items = buildItems(ev, regs, receipts);
+    const itemsByBase = {};
+    items.forEach((it) => { (itemsByBase[it.base] = itemsByBase[it.base] || []).push(it); });
     const active = regs.filter((r) => r.status !== CANCELLED);
     const tour = (id) => ev.tournaments.find((t) => t.id === id) || {};
     const apps = {};
@@ -133,10 +159,11 @@
       if (r.club) a.clubs[r.club] = (a.clubs[r.club] || 0) + 1;
       const label = t.short || t.name || '';
       p.tournaments.push(t.type === 'team' ? `${label} (${r.team}${r.board ? ', ' + toInt(r.board) + '.' : ''})` : label);
-      const it = itemByKey['fee:' + r.id];
-      p.fee += unpaid(it);
-      p.ownFee += unpaid(it);
-      if (it && paid[it.key]) p.paidSomething = true;
+      (itemsByBase['fee:' + r.id] || []).forEach((it) => {
+        if (paid[it.key]) { p.paidSomething = true; return; }
+        p.fee += it.amount;
+        p.ownFee += it.amount;
+      });
     });
 
     const byName = (x, y) => x.surname.localeCompare(y.surname, 'cs') || x.firstName.localeCompare(y.firstName, 'cs') || (x.year || 0) - (y.year || 0);
@@ -145,7 +172,7 @@
     Object.keys(apps).forEach((id) => {
       const a = apps[id];
       const persons = Object.keys(a.persons).map((k) => a.persons[k]).sort(byName);
-      const shared = items.filter((it) => it.applicationId === id && (it.key.indexOf('x:') === 0 || a.teamFees.indexOf(it.key) >= 0));
+      const shared = items.filter((it) => it.applicationId === id && (it.key.indexOf('x:') === 0 || a.teamFees.indexOf(it.base) >= 0));
       const sharedUnpaid = shared.filter((it) => !paid[it.key]);
       const sharedSum = sharedUnpaid.reduce((s, it) => s + it.amount, 0);
       const sharedPaid = shared.some((it) => paid[it.key]);

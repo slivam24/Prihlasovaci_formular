@@ -23,7 +23,6 @@
         filter: prev ? prev.filter : { club: '', q: '', category: '', state: 'unpaid' },
         selected: prev ? prev.selected : new Set(),
       };
-      pay.items = window.Payments.buildItems(pay.event, pay.registrations);
       if (/\/platby$/.test(location.hash)) renderPayments();
     });
   }
@@ -45,6 +44,7 @@
 
   function renderPayments() {
     const ev = pay.event;
+    pay.items = window.Payments.buildItems(ev, pay.registrations, pay.receipts); // po stornu se doplatky přepočítají
     const paid = window.Payments.paidMap(pay.receipts);
     const items = payFiltered();
     const sum = (list) => list.reduce((a, it) => a + it.amount, 0);

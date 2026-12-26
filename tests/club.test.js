@@ -235,7 +235,7 @@ test('role klubový admin: celá klubová sekce, z pořadatelské jen své akce'
   assert.equal(po('event', { id: club.id }).ok, false, 'pořadatel klubovou sekci nevidí');
   assert.match(po('saveEvent', { event: { name: 'X', kind: 'club', dateFrom: day(10), tournaments: [{ name: 'T' }] } }).error, /klubový admin/);
   // klubový admin smí měnit správce akce klubové sekce, kterou nezaložil
-  const upd = ca('saveEvent', { event: Object.assign({}, club, { admins: 'trener@k.cz' }) });
+  const upd = ca('saveEvent', { event: Object.assign({}, ca('event', { id: club.id }).event, { admins: 'trener@k.cz' }) });
   assert.deepEqual(upd.event.admins, ['trener@k.cz']);
 });
 

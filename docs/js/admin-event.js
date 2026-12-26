@@ -263,7 +263,7 @@
       const status = canOpen ? 'otevreno' : 'uzavreno';
       try {
         const res = await call('saveEvent', { event: Object.assign({}, ev, { status }) });
-        S.current.event = Object.assign(S.current.event, { status: res.event.status });
+        S.current.event = Object.assign(S.current.event, { status: res.event.status, updatedAt: res.event.updatedAt });
         renderEvent();
       } catch (e) { alert(e.message); }
     });
